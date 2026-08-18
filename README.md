@@ -38,19 +38,68 @@ LocalFlix brings the sleek, modern experience of cloud streaming platforms to yo
 
 ---
 
-## Application Previews & Screenshots
+## Application Preview & Screenshots
 
-> *Screenshots showcase the modern dark-themed interface, interactive task manager, and media catalog.*
+The screenshots below demonstrate LocalFlix's comprehensive offline media experience, featuring the specialized Study Profile, recursive media cataloging, responsive video player, playlist management, detailed watch analytics, and customizable user settings.
 
-| Home & Continue Watching | Media Library Grid |
+### 🎬 Main Application
+
+![LocalFlix Main Interface](screenshots/hero.png)
+
+---
+
+### 🎓 Study Profile
+
+The dedicated **Study Profile** provides a distraction-free learning environment tailored for video courses, modular tutorials, and structured educational media collections.
+
+| Study Dashboard | Learning Hub |
 | :---: | :---: |
-| ![Home View](docs/assets/screenshot-home.png) | ![Library Grid](docs/assets/screenshot-library.png) |
-| *Hero banner, continue watching carousel, and recently added media* | *Virtual grid with resolution badges, duration, and smart filters* |
+| ![Study Dashboard](screenshots/study-home.png) | ![Learning Hub](screenshots/learning-hub.png) |
+| *Study home view with course resume cards, study streaks, active learning progress, and modular chapter tracking.* | *Dedicated Learning Hub displaying course modules, categorized tutorial series, and curriculum navigation.* |
 
-| Video Player & Controls | Background Indexing Task Manager |
+---
+
+### 📚 Library & Media Management
+
+Organize and browse local video directories with automated media classification, metadata resolution badges, and flexible sorting.
+
+| Course Library Grid | Main Media Library |
 | :---: | :---: |
-| ![Video Player](docs/assets/screenshot-player.png) | ![Task Manager](docs/assets/screenshot-tasks.png) |
-| *Custom HTML5 player with resume timestamps & shortcut controls* | *Real-time worker thread throughput, progress bars, and scan controls* |
+| ![Course Library](screenshots/course-library.png) | ![Media Library](screenshots/library.png) |
+| *Course library catalog with structured course cards, total duration, and module completion indicators.* | *Virtual media grid featuring 4K/1080p resolution tags, quick search, and multi-format filtering.* |
+
+---
+
+### ▶️ Playback & Organization
+
+Custom HTML5 video player with persistent resume timestamps, playback rate controls, and comprehensive playlist management.
+
+| Video Player Experience | Playlist Management |
+| :---: | :---: |
+| ![Video Player](screenshots/player.png) | ![Playlists](screenshots/playlist.png) |
+| *Interactive player view with subtitle controls, playback speed toggles, seeking timeline, and resume prompts.* | *Custom playlist creator and queue organizer for continuous marathons and organized video collections.* |
+
+---
+
+### 📊 Analytics & Personalization
+
+Track detailed viewing statistics, study time, and organize media items with customizable color-coded tags.
+
+| Viewing & Study Statistics | Tag Management |
+| :---: | :---: |
+| ![Statistics Dashboard](screenshots/statistics.png) | ![Tags Management](screenshots/tags.png) |
+| *Analytics dashboard with watch time metrics, daily activity breakdown, format distribution, and completion rates.* | *Color-coded tag manager allowing custom categorization, filter chips, and fast topic-based filtering.* |
+
+---
+
+### ⚙️ Settings & Profiles
+
+Multi-profile architecture and customizable settings engine supporting themes, accent colors, and developer diagnostics.
+
+| Application Preferences | Multi-Profile Switcher |
+| :---: | :---: |
+| ![Settings](screenshots/settings.png) | ![Profile Selection](screenshots/profile.png) |
+| *Application settings panel for theme selection (Dark, Light, OLED, Midnight), accent colors, and storage paths.* | *Profile switcher modal enabling isolated watch histories, custom avatars, and dedicated study or entertainment modes.* |
 
 ---
 
@@ -150,6 +199,7 @@ LocalFlix/
 ├── prisma/                      # Prisma ORM schema & migrations
 │   ├── schema.prisma            # Relational models (Profile, Video, Folder, Playlist)
 │   └── migrations/              # SQLite database schema migration history
+├── screenshots/                 # Application preview screenshots
 ├── src/
 │   ├── main/                    # Electron Main Process & Backend Services
 │   │   ├── main.ts              # Electron entry point & lifecycle handlers
