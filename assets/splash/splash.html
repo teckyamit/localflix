@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LocalFlix</title>
+  <style>
+    body {
+      background-color: #09090b;
+      color: #ffffff;
+      font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      overflow: hidden;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-app-region: drag;
+    }
+    .logo-container {
+      position: relative;
+      margin-bottom: 24px;
+    }
+    .logo {
+      width: 96px;
+      height: 96px;
+      border-radius: 28px;
+      box-shadow: 0 20px 40px rgba(225, 29, 72, 0.2);
+    }
+    .title {
+      font-size: 28px;
+      font-weight: 900;
+      letter-spacing: -0.05em;
+      margin: 0;
+      background: linear-gradient(135deg, #ffffff 30%, #a1a1aa 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .version {
+      font-size: 11px;
+      color: #71717a;
+      margin-top: 4px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+    }
+    .loader {
+      margin-top: 32px;
+      width: 40px;
+      height: 4px;
+      background-color: #27272a;
+      border-radius: 2px;
+      overflow: hidden;
+      position: relative;
+    }
+    .loader-bar {
+      width: 50%;
+      height: 100%;
+      background: linear-gradient(90deg, #e11d48, #f43f5e);
+      border-radius: 2px;
+      position: absolute;
+      animation: loading 1.5s infinite ease-in-out;
+    }
+    @keyframes loading {
+      0% { left: -50%; }
+      50% { left: 100%; }
+      100% { left: -50%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="logo-container">
+    <svg class="logo" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect width="100" height="100" rx="28" fill="url(#hexagonGrad)" />
+      <path d="M42 32L68 50L42 68V32Z" fill="#ffffff" />
+      <defs>
+        <linearGradient id="hexagonGrad" x1="0" y1="0" x2="100" y2="100" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#e11d48" />
+          <stop offset="1" stop-color="#9f1239" />
+        </linearGradient>
+      </defs>
+    </svg>
+  </div>
+  <div class="title">LocalFlix</div>
+  <div class="version">v1.0.0</div>
+  <div class="loader">
+    <div class="loader-bar"></div>
+  </div>
+</body>
+</html>

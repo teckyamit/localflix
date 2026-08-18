@@ -1,0 +1,189 @@
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model Profile {
+  id            String          @id @default(uuid())
+  name          String
+  avatar        String          @default("📚")
+  isDefault     Boolean         @default(false)
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+  folders       Folder[]
+  videos        Video[]
+  watchHistory  WatchHistory[]
+  favorites     Favorite[]
+  playlists     Playlist[]
+  tags          Tag[]
+  searchHistory SearchHistory[]
+}
+
+model Folder {
+  id             String    @id @default(uuid())
+  profileId      String
+  path           String
+  name           String
+  status         String    @default("IDLE")
+  lastScan       DateTime?
+  totalFiles     Int       @default(0)
+  totalSize      Float     @default(0)
+  thumbnailCount Int       @default(0)
+  watcherEnabled Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  profile        Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  videos         Video[]
+
+  @@unique([profileId, path])
+}
+
+model Video {
+  id           String          @id @default(uuid())
+  profileId    String
+  title        String          @default("")
+  filePath     String          @default("")
+  folder       String          @default("")
+  mediaType    String          @default("MOVIE")
+  isManualType Boolean         @default(false)
+  artist       String?
+  album        String?
+  year         Int?
+  genre        String?
+  duration     Float           @default(0)
+  size         Float           @default(0)
+  thumbnail    String?
+  resolution   String?
+  codec        String?
+  fileHash     String?
+  fps          Float?
+  bitrate      Float?
+  rating       Float?          @default(0)
+  ignoredDuplicate Boolean     @default(false)
+  dateAdded    DateTime        @default(now())
+  dateModified DateTime        @default(now())
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @default(now()) @updatedAt
+  folderId     String?
+  profile      Profile         @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  folderRel    Folder?         @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  favorites    Favorite[]
+  watchHistory WatchHistory[]
+  tags         VideoTag[]
+  playlists    PlaylistVideo[]
+
+  @@unique([profileId, filePath])
+}
+
+model Playlist {
+  id          String          @id @default(uuid())
+  profileId   String
+  name        String
+  description String?
+  coverImage  String?
+  isPinned    Boolean         @default(false)
+  isFavorite  Boolean         @default(false)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  profile     Profile         @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  videos      PlaylistVideo[]
+
+  @@unique([profileId, name])
+}
+
+model PlaylistVideo {
+  playlistId String
+  videoId    String
+  order      Int
+  playlist   Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  video      Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@id([playlistId, videoId])
+}
+
+model Favorite {
+  id        String   @id @default(uuid())
+  profileId String
+  videoId   String
+  createdAt DateTime @default(now())
+  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  video     Video    @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, videoId])
+}
+
+model WatchHistory {
+  id              String    @id @default(uuid())
+  profileId       String
+  videoId         String
+  lastPosition    Float     @default(0)
+  duration        Float     @default(0)
+  watchPercentage Float     @default(0)
+  completed       Boolean   @default(false)
+  lastWatched     DateTime  @default(now())
+  playCount       Int       @default(1)
+  startedAt       DateTime  @default(now())
+  completedAt     DateTime?
+  profile         Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  video           Video     @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, videoId])
+}
+
+model Tag {
+  id        String     @id @default(uuid())
+  profileId String
+  name      String
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  profile   Profile    @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  videos    VideoTag[]
+
+  @@unique([profileId, name])
+}
+
+model VideoTag {
+  videoId String
+  tagId   String
+  video   Video  @relation(fields: [videoId], references: [id], onDelete: Cascade)
+  tag     Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([videoId, tagId])
+}
+
+model SearchHistory {
+  id        String   @id @default(uuid())
+  profileId String
+  query     String
+  createdAt DateTime @default(now())
+  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+}
+
+model Settings {
+  id                      String   @id @default("global_settings")
+  activeProfileId         String?
+  defaultProfileId        String?
+  theme                   String   @default("dark")
+  language                String   @default("en")
+  defaultFolder           String?
+  playbackSpeed           Float    @default(1.0)
+  volume                  Float    @default(0.8)
+  shuffle                 Boolean  @default(false)
+  repeat                  Boolean  @default(false)
+  onboardingCompleted     Boolean  @default(false)
+  onboardingStep          Int      @default(0)
+  onboardingSkipped       Boolean  @default(false)
+  tooltipsEnabled         Boolean  @default(true)
+  autoScan                Boolean  @default(true)
+  startupScan             Boolean  @default(true)
+  continueWatchingEnabled Boolean  @default(true)
+  accentColor             String   @default("red")
+  thumbnailSize           String   @default("medium")
+  gridSize                String   @default("medium")
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+}
