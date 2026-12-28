@@ -1,8 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import { useMediaStore } from '../src/renderer/src/stores/useMediaStore';
+import { useMediaStore, type MediaItem, mapDbVideoToMediaItem } from '../src/renderer/src/stores/useMediaStore';
 import { usePlayerStore } from '../src/renderer/src/stores/usePlayerStore';
 
 describe('LocalFlix Zustand Stores', () => {
+  it('retains size, artwork and progress when a playlist item is already normalized', () => {
+    const item: MediaItem = {
+      id: 'test', title: 'Lesson', filePath: 'lesson.mp4', fileName: 'lesson.mp4',
+      fileSize: 512, posterPath: 'poster.jpg', type: 'MOVIE', mediaType: 'COURSE',
+      watchHistory: {lastPosition: 20, completed: false, lastWatched: '2026-01-01'}
+    };
+    expect(mapDbVideoToMediaItem(item)).toEqual(item);
+  });
+
   it('should initialize with empty media items and library folders', () => {
     const { mediaItems, libraryFolders } = useMediaStore.getState();
     expect(mediaItems).toEqual([]);
@@ -29,13 +38,14 @@ describe('LocalFlix Zustand Stores', () => {
     expect(playerStore.currentVideo).toBeNull();
     expect(playerStore.isPlaying).toBe(false);
 
-    const mockVideo: any = {
+    const mockVideo: MediaItem = {
       id: 'mock-1',
       title: 'Inception',
       filePath: 'C:\\Videos\\Inception.mp4',
       fileName: 'Inception.mp4',
       fileSize: 1024,
       type: 'MOVIE',
+      mediaType: 'MOVIE',
     };
 
     usePlayerStore.getState().playVideo(mockVideo);
