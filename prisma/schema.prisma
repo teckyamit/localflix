@@ -1,6 +1,7 @@
 datasource db {
   provider = "sqlite"
-  url      = env("DATABASE_URL")
+  // CLI migrations and resets must stay separate from all user libraries.
+  url      = "file:./sandbox.db"
 }
 
 generator client {
@@ -24,6 +25,7 @@ model Profile {
 }
 
 model Folder {
+  studySource StudySource?
   id             String    @id @default(uuid())
   profileId      String
   path           String
@@ -43,6 +45,7 @@ model Folder {
 }
 
 model Video {
+  studyOverrides StudyOverride[]
   id           String          @id @default(uuid())
   profileId    String
   title        String          @default("")
@@ -80,6 +83,7 @@ model Video {
 }
 
 model Playlist {
+  studySource StudySource?
   id          String          @id @default(uuid())
   profileId   String
   name        String
@@ -167,6 +171,7 @@ model Settings {
   id                      String   @id @default("global_settings")
   activeProfileId         String?
   defaultProfileId        String?
+  preferences             String?
   theme                   String   @default("dark")
   language                String   @default("en")
   defaultFolder           String?
@@ -186,4 +191,28 @@ model Settings {
   gridSize                String   @default("medium")
   createdAt               DateTime @default(now())
   updatedAt               DateTime @updatedAt
+}
+
+// No row for legacy or Entertainment folders. An unlinked, non-pending
+// source records the user's decision to delete the generated playlist.
+model StudySource {
+  folderId String @id
+  playlistId String? @unique
+  pending Boolean @default(true)
+  autoSync Boolean @default(true)
+  manualOrder Boolean @default(false)
+  folder Folder @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  playlist Playlist? @relation(fields: [playlistId], references: [id], onDelete: SetNull)
+  overrides StudyOverride[]
+}
+
+model StudyOverride {
+  folderId String
+  videoId String
+  excluded Boolean
+  source StudySource @relation(fields: [folderId], references: [folderId], onDelete: Cascade)
+  video Video @relation(fields: [videoId], references: [id], onDelete: Cascade)
+
+  @@id([folderId, videoId])
+  @@index([videoId])
 }

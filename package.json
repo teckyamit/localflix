@@ -1,6 +1,6 @@
 {
   "name": "localflix",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "description": "Modern offline desktop media center and video streaming platform built with Electron, React, and TypeScript.",
   "author": "Amit Pal",
   "license": "MIT",
@@ -20,30 +20,34 @@
   "type": "commonjs",
   "scripts": {
     "dev": "vite --port 5175",
-    "build": "prisma generate && tsc && vite build && electron-builder",
-    "build:fast": "prisma generate && tsc && vite build",
+    "build": "npm run build:win",
+    "build:fast": "prisma generate && npm run typecheck && vite build",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit && tsc -p src/renderer --noEmit",
+    "build:unpacked": "node scripts/windows.cjs dir",
+    "build:win": "node scripts/windows.cjs all",
+    "build:installer": "node scripts/windows.cjs nsis",
+    "build:portable": "node scripts/windows.cjs portable",
+    "release:verify": "node scripts/windows.cjs verify",
+    "test:packaged": "node scripts/packaged.cjs",
+    "clean:preview": "node scripts/clean-project.cjs preview",
+    "clean:safe": "node scripts/clean-project.cjs safe",
+    "clean:build": "node scripts/clean-project.cjs build"
   },
   "dependencies": {
     "@prisma/client": "^6.1.0",
     "chokidar": "^3.6.0",
-    "express": "^4.21.2",
-    "ffmpeg-static": "^5.3.0",
-    "ffprobe-static": "^3.1.0",
-    "fluent-ffmpeg": "^2.1.3",
-    "lucide-react": "^0.468.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "react-router-dom": "^6.28.0",
-    "sharp": "^0.33.5",
-    "zustand": "^4.5.5"
+    "express": "4.22.3",
+    "sharp": "0.35.6"
   },
   "devDependencies": {
+    "@fontsource-variable/inter": "6.0.0",
+    "@fontsource-variable/outfit": "6.0.0",
     "@types/express": "^4.17.21",
     "@types/fluent-ffmpeg": "^2.1.27",
     "@types/node": "^22.10.2",
@@ -53,21 +57,30 @@
     "@typescript-eslint/parser": "^8.18.0",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
-    "electron": "^34.0.0",
+    "electron": "45.8.2",
     "electron-builder": "^24.13.3",
     "eslint": "^9.16.0",
     "eslint-config-prettier": "^9.1.0",
     "eslint-plugin-react": "^7.37.2",
     "eslint-plugin-react-hooks": "^5.1.0",
+    "ffmpeg-static": "^5.3.0",
+    "ffprobe-static": "^3.1.0",
+    "fluent-ffmpeg": "^2.1.3",
+    "lucide-react": "^0.468.0",
+    "playwright-core": "1.55.1",
     "postcss": "^8.4.49",
     "prettier": "^3.4.2",
     "prisma": "^6.1.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "7.18.8",
     "tailwindcss": "^3.4.16",
     "typescript": "^5.7.2",
     "vite": "^5.4.11",
     "vite-plugin-electron": "^0.28.8",
     "vite-plugin-electron-renderer": "^0.14.5",
-    "vitest": "^2.1.8"
+    "vitest": "^2.1.8",
+    "zustand": "^4.5.5"
   },
   "build": {
     "appId": "com.localflix.app",
@@ -78,19 +91,39 @@
     "asar": true,
     "files": [
       "dist/**/*",
-      "dist-electron/**/*",
-      "prisma/**/*",
+      "dist-electron/main.js",
+      "dist-electron/preload.js",
+      "dist-electron/metadata.worker.js",
+      "prisma/schema.prisma",
+      "prisma/runtime.sql",
+      "prisma/migrations/**/*.sql",
+      "build/icon.ico",
+      "build/icon.png",
       "package.json",
-      "node_modules/@prisma/**/*",
-      "node_modules/.prisma/**/*",
-      "build/icon.ico"
+      "!**/*.{map,db,sqlite,log,ts,tsx,tmp}",
+      "!node_modules/@prisma/client/runtime/{*.wasm,*.mjs,wasm*,edge*,react-native*,query_compiler*,query_engine*,binary*}",
+      "!node_modules/prisma/**",
+      "!node_modules/@prisma/engines/**",
+      "!node_modules/@prisma/engines-version/**",
+      "!node_modules/@prisma/client/{scripts,generator-build}/**",
+      "!**/*.d.mts",
+      {
+        "from": "build/generated-prisma",
+        "to": "node_modules/.prisma/client",
+        "filter": [
+          "default.js",
+          "index.js",
+          "package.json",
+          "schema.prisma"
+        ]
+      }
     ],
     "asarUnpack": [
-      "**/node_modules/.prisma/**",
-      "**/node_modules/@prisma/**"
+      "dist-electron/metadata.worker.js",
+      "node_modules/@img/sharp-win32-x64/lib/**"
     ],
     "win": {
-      "icon": "icon.ico",
+      "icon": "build/icon.ico",
       "target": [
         "nsis",
         "portable"
@@ -103,15 +136,42 @@
       "createStartMenuShortcut": true,
       "shortcutName": "LocalFlix",
       "runAfterFinish": true,
-      "installerIcon": "icon.ico",
-      "uninstallerIcon": "icon.ico",
-      "artifactName": "LocalFlix Setup.${ext}"
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "artifactName": "LocalFlix-Setup-${version}-x64.${ext}",
+      "include": "build/installer.nsh",
+      "deleteAppDataOnUninstall": false,
+      "perMachine": false,
+      "displayLanguageSelector": false
     },
     "portable": {
-      "artifactName": "LocalFlix Portable.${ext}"
-    }
+      "artifactName": "LocalFlix-Portable-${version}-x64.${ext}"
+    },
+    "extraResources": [
+      {
+        "from": "node_modules/ffmpeg-static/ffmpeg.exe",
+        "to": "app.asar.unpacked/node_modules/ffmpeg-static/ffmpeg.exe"
+      },
+      {
+        "from": "node_modules/ffprobe-static/bin/win32/x64/ffprobe.exe",
+        "to": "app.asar.unpacked/node_modules/ffprobe-static/bin/win32/x64/ffprobe.exe"
+      },
+      {
+        "from": "build/THIRD_PARTY_NOTICES.txt",
+        "to": "THIRD_PARTY_NOTICES.txt"
+      },
+      {
+        "from": "node_modules/.prisma/client/query_engine-windows.dll.node",
+        "to": "app.asar.unpacked/node_modules/.prisma/client/query_engine-windows.dll.node"
+      }
+    ],
+    "npmRebuild": false,
+    "afterPack": "scripts/after-pack.cjs"
   },
   "prisma": {
     "seed": "node prisma/seed.js"
+  },
+  "engines": {
+    "node": ">=22.14.0"
   }
 }

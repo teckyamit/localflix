@@ -27,6 +27,7 @@ function isExternal(id: string): boolean {
 }
 
 export default defineConfig({
+  base: './',
   plugins: [
     react(),
     ...(!process.env.VITEST ? [
@@ -37,6 +38,7 @@ export default defineConfig({
             build: {
               outDir: path.resolve(__dirname, 'dist-electron'),
               minify: false,
+              emptyOutDir: false,
               rollupOptions: {
                 external: isExternal,
               }
@@ -49,6 +51,7 @@ export default defineConfig({
             build: {
               outDir: path.resolve(__dirname, 'dist-electron'),
               minify: false,
+              emptyOutDir: false,
               rollupOptions: {
                 external: isExternal,
               }
@@ -61,6 +64,7 @@ export default defineConfig({
             build: {
               outDir: path.resolve(__dirname, 'dist-electron'),
               minify: false,
+              emptyOutDir: false,
               rollupOptions: {
                 external: isExternal,
               }
@@ -82,6 +86,7 @@ export default defineConfig({
     minify: true,
     emptyOutDir: true,
   },
+  esbuild:{pure:['console.log','console.info']},
   server: {
     port: 5175,
     strictPort: true
