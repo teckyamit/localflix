@@ -43,6 +43,7 @@ export default function ContextMenu({ x, y, items, onClose }: ContextMenuProps) 
   return (
     <div
       ref={menuRef}
+      data-context-menu="true"
       style={{ top: `${adjustedY}px`, left: `${adjustedX}px` }}
       className="fixed z-50 w-52 bg-app-dropdown border border-app-border rounded-xl shadow-xl py-1 text-app-text font-sans text-xs select-none"
     >

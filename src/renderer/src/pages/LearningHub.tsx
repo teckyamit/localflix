@@ -1,3 +1,5 @@
+import { useAvailability } from '../hooks/useAvailability';
+import type { CourseSummary } from '../../../shared/media-contracts';
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
@@ -7,7 +9,7 @@ import {
 import { useMediaStore, mapDbVideoToMediaItem } from '../stores/useMediaStore';
 import { usePlayerStore } from '../stores/usePlayerStore';
 import { useLearningStore, DailyGoalType, StudyDaysOption } from '../stores/useLearningStore';
-import { learningAnalyticsService } from '../services/learningAnalyticsService';
+import { useLearningMetrics } from '../hooks/useLearningMetrics';
 import PageHeader from '../components/common/PageHeader';
 import MetricCard from '../components/common/MetricCard';
 import Button from '../components/common/Button';
@@ -37,49 +39,37 @@ export default function LearningHub() {
   const [hoveredDay, setHoveredDay] = useState<{ date: string; minutes: number; lessons: number } | null>(null);
 
   // Reactive Event-Bus subscription for instant updates without polling
-  const [analyticsVersion, setAnalyticsVersion] = useState(0);
-  const [courses, setCourses] = useState<any[]>([]);
+  const metrics = useLearningMetrics();
+  const [courses, setCourses] = useState<CourseSummary[]>([]);
 
   useEffect(() => {
-    if (window.api?.getCourses) {
-      window.api.getCourses().then((c) => setCourses(c || []));
-    }
+    let active = true;
+    window.api?.getCourses?.().then(items => {
+      if (active) setCourses(items ?? []);
+    }).catch(error => console.warn('Could not load courses', error));
+    return () => { active = false; };
   }, [mediaItems]);
 
-  useEffect(() => {
-    return learningAnalyticsService.subscribe(() => {
-      setAnalyticsVersion((v) => v + 1);
-    });
-  }, []);
 
   // Centralized Analytics Engine
-  const summary = useMemo(() => learningAnalyticsService.getDashboardSummary(prefs), [prefs, analyticsVersion]);
+  const summary = useMemo(() => metrics.dashboard(prefs), [prefs, metrics]);
   const streakInfo = summary.streak;
   const goalProgress = summary.dailyGoal;
   const weeklySummary = summary.weekly;
-  const heatmapData = useMemo(() => learningAnalyticsService.getHeatmap(), [analyticsVersion]);
-  const achievements = useMemo(() => learningAnalyticsService.getAchievements(playlists), [playlists, analyticsVersion]);
-  const analyticsData = useMemo(() => learningAnalyticsService.getLifetimeAnalytics(), [analyticsVersion]);
+  const heatmapData = useMemo(() => metrics.heatmap(), [metrics]);
+  const achievements = useMemo(() => metrics.achievements(playlists), [playlists, metrics]);
+  const analyticsData = useMemo(() => metrics.lifetime(), [metrics]);
 
   // Recently resumed course videos
+  const {resume}=useAvailability();
   const continueLearningItems = useMemo(() => {
-    return mediaItems
-      .filter((item) => {
-        const history = item.watchHistory;
-        if (!history) return false;
-        const pos = history.lastPosition || 0;
-        const dur = history.duration || item.duration || 0;
-        const pct = dur > 0 ? (pos / dur) * 100 : 0;
-        const rem = dur > 0 ? dur - pos : 999999;
-        const completed = history.completed || (dur > 0 && (pct >= 95 || rem <= 60));
-        return pos > 5 && !completed;
-      })
+    return [...resume]
       .sort((a, b) => {
         const timeA = a.watchHistory?.lastWatched ? new Date(a.watchHistory.lastWatched).getTime() : 0;
         const timeB = b.watchHistory?.lastWatched ? new Date(b.watchHistory.lastWatched).getTime() : 0;
         return timeB - timeA;
       });
-  }, [mediaItems]);
+  }, [resume]);
 
   const handleSavePreferences = () => {
     updatePreferences({
@@ -152,7 +142,7 @@ export default function LearningHub() {
                 <Target className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-base font-black text-white font-outfit">Today's Goal</h3>
+                <h3 className="text-base font-black text-white font-outfit">Today&apos;s Goal</h3>
                 <p className="text-xs text-app-text-muted">
                   {goalProgress.isConfigured 
                     ? `Daily Target: ${goalProgress.target} ${goalProgress.goalType}`
@@ -502,7 +492,7 @@ export default function LearningHub() {
             </h2>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {courses.slice(0, 6).map((c: any) => (
+            {courses.slice(0, 6).map((c) => (
               <div key={c.id} className="bg-zinc-950 border border-white/10 p-4 rounded-2xl space-y-3 hover:border-emerald-500/30 transition-all">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">

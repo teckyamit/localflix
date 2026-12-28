@@ -1,3 +1,4 @@
+import { rememberChoice, reorder } from '../services/study-playlists';
 import { prisma } from '../db';
 
 /** Playlist repository managing profile-scoped playlists and media */
@@ -8,7 +9,9 @@ export class PlaylistRepository {
     return prisma.playlist.findMany({
       where: { profileId },
       include: {
+        studySource:true,
         videos: {
+          where:{video:{profileId}},
           include: {
             video: {
               include: {
@@ -32,7 +35,9 @@ export class PlaylistRepository {
     return prisma.playlist.findUnique({
       where: { id },
       include: {
+        studySource:true,
         videos: {
+          where:{video:{profileId:playlist.profileId}},
           include: {
             video: {
               include: {
@@ -70,33 +75,33 @@ export class PlaylistRepository {
   }
 
   async delete(id: string) {
-    return prisma.playlist.delete({
-      where: { id },
+    return prisma.$transaction(async tx=>{
+      // Retain the folder key even after deleting all playlist-specific choices.
+      const source=await tx.studySource.findUnique({where:{playlistId:id}});
+      if(source){
+        const folderId=source.folderId;
+        await tx.studyOverride.deleteMany({where:{folderId}});
+        await tx.studySource.update({where:{folderId},data:{pending:false,playlistId:null}});
+      }
+      return tx.playlist.delete({where:{id}});
     });
   }
 
   async addVideo(playlistId: string, videoId: string) {
-    const count = await prisma.playlistVideo.count({
-      where: { playlistId },
-    });
-
-    return prisma.playlistVideo.create({
-      data: {
-        playlistId,
-        videoId,
-        order: count,
-      },
+    return prisma.$transaction(async tx => {
+      const playlist = await tx.playlist.findUniqueOrThrow({ where:{id:playlistId} });
+      await tx.video.findFirstOrThrow({where:{id:videoId,profileId:playlist.profileId}});
+      await rememberChoice(tx,playlistId,videoId,false);
+      const last = await tx.playlistVideo.aggregate({where:{playlistId},_max:{order:true}});
+      return tx.playlistVideo.upsert({ where:{playlistId_videoId:{playlistId,videoId}},
+        create:{playlistId,videoId,order:(last._max.order ?? -1)+1},update:{} });
     });
   }
 
   async removeVideo(playlistId: string, videoId: string) {
-    return prisma.playlistVideo.delete({
-      where: {
-        playlistId_videoId: {
-          playlistId,
-          videoId,
-        },
-      },
+    return prisma.$transaction(async tx=>{
+      await rememberChoice(tx,playlistId,videoId,true);
+      return tx.playlistVideo.delete({where:{playlistId_videoId:{playlistId,videoId}}});
     });
   }
 
@@ -183,18 +188,6 @@ export class PlaylistRepository {
   }
 
   async updateVideosOrder(playlistId: string, videoOrders: { videoId: string; order: number }[]) {
-    return prisma.$transaction(
-      videoOrders.map((vo) =>
-        prisma.playlistVideo.update({
-          where: {
-            playlistId_videoId: {
-              playlistId,
-              videoId: vo.videoId,
-            },
-          },
-          data: { order: vo.order },
-        })
-      )
-    );
+    return prisma.$transaction(tx=>reorder(tx,playlistId,videoOrders));
   }
 }

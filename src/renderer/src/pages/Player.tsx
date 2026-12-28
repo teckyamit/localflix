@@ -1,3 +1,4 @@
+import { useAvailability } from '../hooks/useAvailability';
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { 
   ArrowLeft, Play, Pause, RotateCcw, RotateCw, Volume2, 
@@ -9,21 +10,87 @@ import {
 import { usePlayerStore } from '../stores/usePlayerStore';
 import { useMediaStore } from '../stores/useMediaStore';
 import { useProfileStore } from '../stores/useProfileStore';
-import { parseFileName, formatDuration } from '../utils/mediaUtils';
-import { parseTVShowEpisode, getUpNextRecommendations, getRecommendationSectionTitle } from '../utils/upNextResolver';
-import { recordActiveStudySeconds } from '../utils/learningAnalytics';
-import { recordActiveStudyTick } from '../utils/studySessionTracker';
+import { parseFileName } from '../utils/mediaUtils';
+import { formatDisplayTitle } from '../../../shared/displayTitle';
+import { decidePlaybackPlan, type MediaStreamProbe } from '../../../shared/media-compatibility';
+import {
+  calculateResumePercentage,
+  formatEpisodeDisplayTitle,
+  formatQueueItemSubtitle,
+  getNextPlayableItem,
+  getPreviousPlayableItem,
+  getRecommendationSectionTitle,
+  getUpcomingEpisodes,
+  getUpNextRecommendations,
+  parseTVShowEpisode,
+  resolveSeriesQueue,
+  type TVShowEpisodeInfo,
+} from '../utils/upNextResolver';
+import { useLazyArtwork, type ArtPriority } from '../utils/artworkCache';
+import type { MediaItem } from '../stores/useMediaStore';
 import { studySessionEngine } from '../services/studySessionEngine';
 import { getProfileConfig } from '../config/profileConfig';
 import MediaArtwork from '../components/common/MediaArtwork';
 import PlayerAudioView from '../components/player/PlayerAudioView';
+
+function QueueRowArtwork({
+  item,
+  title,
+  priority = 'high',
+}: {
+  item: MediaItem;
+  title: string;
+  priority?: ArtPriority;
+}) {
+  const { ref, state, handleError } = useLazyArtwork<HTMLDivElement>({
+    profileId: item.profileId,
+    id: item.id,
+    filePath: item.filePath,
+    role: 'episode',
+    priority,
+    rootMargin: '96px',
+  });
+  return (
+    <div ref={ref} className="w-full h-full">
+      <MediaArtwork
+        src={state.src}
+        title={title}
+        fileName={item.fileName}
+        mediaType={item.mediaType}
+        type={item.type || item.mediaType}
+        className="w-full h-full object-cover"
+        aspectRatio="fill"
+        compact
+        showBadges={false}
+        onImageError={handleError}
+      />
+    </div>
+  );
+}
 
 interface AudioTrackInfo {
   id: string;
   label: string;
   language: string;
   codec?: string;
+  audioIndex?: number;
+  nativeSupported?: boolean;
   enabled: boolean;
+}
+
+let cachedHevcNative: boolean | null = null;
+function detectRuntimeHevcSupport(): boolean {
+  if (cachedHevcNative !== null) return cachedHevcNative;
+  try {
+    if (typeof document === 'undefined') return false;
+    const probe = document.createElement('video');
+    cachedHevcNative =
+      probe.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') !== '' ||
+      probe.canPlayType('video/mp4; codecs="hev1.1.6.L93.B0"') !== '';
+    return cachedHevcNative;
+  } catch {
+    return false;
+  }
 }
 
 export default function Player() {
@@ -42,6 +109,8 @@ export default function Player() {
     playPrevious,
     videoQueue,
     currentQueueIndex,
+    contextSource,
+    refreshPlaybackQueue,
     shuffle,
     setShuffle,
     repeat,
@@ -96,6 +165,42 @@ export default function Player() {
   const [showAudioTrackMenu, setShowAudioTrackMenu] = useState<boolean>(false);
   const [unsupportedAudioCodecMessage, setUnsupportedAudioCodecMessage] = useState<string | null>(null);
 
+  // On-demand FFmpeg compatibility playback fallback state
+  const [compatState, setCompatState] = useState<{
+    forId: string;
+    active: boolean;
+    mode: 'remux' | 'transcode' | null;
+    offset: number;
+    duration: number;
+    audioIndex: number;
+    audioTranscodeOnly: boolean;
+    reason: string;
+    error: string | null;
+    loading: boolean;
+    seeded: boolean;
+    attemptedForceTranscode: boolean;
+  }>({
+    forId: '',
+    active: false,
+    mode: null,
+    offset: 0,
+    duration: 0,
+    audioIndex: 0,
+    audioTranscodeOnly: false,
+    reason: '',
+    error: null,
+    loading: false,
+    seeded: false,
+    attemptedForceTranscode: false,
+  });
+  const compatStateRef = useRef(compatState);
+  compatStateRef.current = compatState;
+  const compatSeededForRef = useRef<string>('');
+  const probedAudioForRef = useRef<string>('');
+  const probedProbeRef = useRef<{ videoId: string; probe: MediaStreamProbe } | null>(null);
+  const prefetchedNextForRef = useRef<string>('');
+  const switchingTrackRef = useRef<boolean>(false);
+
   const handleMouseDown = (e: React.MouseEvent) => {
     if (playerMode !== 'mini') return;
     if ((e.target as HTMLElement).closest('button') || (e.target as HTMLElement).closest('input')) {
@@ -142,8 +247,8 @@ export default function Player() {
   const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const [subtitlesEnabled, setSubtitlesEnabled] = useState(false);
   const [hudOverlay, setHudOverlay] = useState<{ text: string; visible: boolean }>({ text: '', visible: false });
-  const [isProgressLoaded, setIsProgressLoaded] = useState(false);
-  const [isMetadataLoaded, setIsMetadataLoaded] = useState(false);
+  const [progressLoadedForId, setProgressLoadedForId] = useState<string>('');
+  const [metadataLoadedForId, setMetadataLoadedForId] = useState<string>('');
 
   // Phase 8 States
   const [activeDrawerTab, setActiveDrawerTab] = useState<'notes' | 'bookmarks' | 'queue' | 'filters' | 'pomodoro'>('notes');
@@ -161,91 +266,90 @@ export default function Player() {
   const hudTimeoutRef = useRef<number | null>(null);
   const controlsTimeoutRef = useRef<number | null>(null);
   const lastSavedTimeRef = useRef<number>(0);
+  const committedSeekRef = useRef<{ videoId: string; position: number; duration: number } | null>(null);
+  const draggingSeekRef = useRef<boolean>(false);
 
-  // Generate stream URL dynamically using Express Range-Streaming server
+  const currentId = currentVideo?.id;
+  const isProgressLoaded = Boolean(currentId && progressLoadedForId === currentId);
+  const isMetadataLoaded = Boolean(currentId && metadataLoadedForId === currentId);
+  // Generate stream URL dynamically using Express Range-Streaming server (or FFmpeg compat stream)
   const streamUrl = useMemo(() => {
     if (!currentVideo) return '';
-    if ((currentVideo as any).streamUrl) return (currentVideo as any).streamUrl;
-    if ((currentVideo as any).src) return (currentVideo as any).src;
-
-    if (window.api) {
-      if (currentVideo.filePath) {
-        return `http://localhost:4000/api/stream?path=${encodeURIComponent(currentVideo.filePath)}`;
-      }
-      if (currentVideo.id) {
-        return `http://localhost:4000/api/stream/${encodeURIComponent(currentVideo.id)}`;
-      }
+    if (currentVideo.streamUrl) return currentVideo.streamUrl;
+    if (currentVideo.src) return currentVideo.src;
+    if (compatState.forId !== currentVideo.id || compatState.loading || compatState.error) return '';
+    if (compatState.active) {
+      if (!isProgressLoaded || !compatState.seeded) return '';
+      return window.api?.streamUrl(currentVideo.id, {
+        compat: true,
+        start: compatState.offset,
+        forceTranscode: compatState.attemptedForceTranscode,
+        audioIndex: compatState.audioIndex,
+        allowHevc: detectRuntimeHevcSupport(),
+      }) || '';
     }
-
-    return 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4';
-  }, [currentVideo?.id, currentVideo?.filePath]);
-
-  // STEP 8: Monitor GPU frame painter via requestVideoFrameCallback
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !isPlaying) return;
-
-    let callbackId: number;
-    const frameCallback = (_now: DOMHighResTimeStamp, metadata: any) => {
-      console.log('[FRAME_PAINTER] Renderer Video Frame Painted:', {
-        presentationTime: metadata.presentationTime,
-        expectedDisplayTime: metadata.expectedDisplayTime,
-        width: metadata.width || video.videoWidth,
-        height: metadata.height || video.videoHeight,
-        presentedFrames: metadata.presentedFrames
-      });
-      if ('requestVideoFrameCallback' in video) {
-        callbackId = (video as any).requestVideoFrameCallback(frameCallback);
-      }
-    };
-
-    if ('requestVideoFrameCallback' in video) {
-      callbackId = (video as any).requestVideoFrameCallback(frameCallback);
-    }
-
-    return () => {
-      if ('cancelVideoFrameCallback' in video && callbackId) {
-        (video as any).cancelVideoFrameCallback(callbackId);
-      }
-    };
-  }, [isPlaying, currentVideo?.id]);
-
-  // STEP 7: Audit DOM Node Geometry & Computed Styles
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || playerMode === 'hidden') return;
-
-    const rect = video.getBoundingClientRect();
-    const style = window.getComputedStyle(video);
-
-    console.log('[DOM_GEOMETRY_AUDIT]', {
-      width: rect.width,
-      height: rect.height,
-      top: rect.top,
-      left: rect.left,
-      display: style.display,
-      visibility: style.visibility,
-      opacity: style.opacity,
-      zIndex: style.zIndex,
-      videoWidth: video.videoWidth,
-      videoHeight: video.videoHeight,
-      readyState: video.readyState,
-      networkState: video.networkState,
-      currentSrc: video.currentSrc
-    });
-  }, [playerMode, audioMode, cinemaMode, currentVideo?.id]);
+    return window.api?.streamUrl(currentVideo.id) || '';
+  }, [
+    currentVideo,
+    compatState.forId,
+    compatState.loading,
+    compatState.error,
+    compatState.active,
+    compatState.seeded,
+    compatState.offset,
+    compatState.audioIndex,
+    compatState.attemptedForceTranscode,
+    isProgressLoaded,
+  ]);
 
   const activeProfile = useProfileStore((state) => state.activeProfile);
-  const activeProfileId = activeProfile?.id || 'entertainment';
+  const activeProfileId = activeProfile?.kind || 'entertainment';
+  const {missing}=useAvailability();
   const profileConfig = useMemo(() => getProfileConfig(activeProfile), [activeProfile]);
 
 
 
+  const allMedia = useMediaStore(state => state.mediaItems);
+  const allMediaById = useMemo(() => {
+    const map = new Map<string, MediaItem>();
+    for (const m of allMedia) map.set(m.id, m);
+    return map;
+  }, [allMedia]);
+
+  useEffect(() => {
+    // Clear pending seek target whenever switching active video so it can never leak into incoming media
+    committedSeekRef.current = null;
+    draggingSeekRef.current = false;
+  }, [currentId]);
+
+  useEffect(() => {
+    if (!currentVideo || allMedia.length === 0) return;
+    refreshPlaybackQueue(missing ? allMedia.filter((v) => !missing.has(v.id)) : allMedia);
+  }, [currentVideo, allMedia, missing, refreshPlaybackQueue]);
+
+  const seriesMeta = useMemo(() => {
+    if (!currentVideo || contextSource !== 'series') return null;
+    const pool = missing ? allMedia.filter((v) => !missing.has(v.id)) : allMedia;
+    return resolveSeriesQueue(currentVideo, pool.length > 0 ? pool : videoQueue);
+  }, [currentVideo, contextSource, allMedia, missing, videoQueue]);
+
   const recommendations = useMemo(() => {
-    if (!currentVideo) return [];
-    const allMedia = useMediaStore.getState().mediaItems;
-    return getUpNextRecommendations(currentVideo, allMedia, activeProfileId);
-  }, [currentVideo?.id, activeProfileId]);
+    if (!currentVideo || contextSource === 'series') return [];
+    return getUpNextRecommendations(
+      currentVideo,
+      missing ? allMedia.filter((v) => !missing.has(v.id)) : allMedia,
+      activeProfileId
+    );
+  }, [currentVideo, contextSource, activeProfileId, allMedia, missing]);
+
+  const formatQueueTitle = (item: MediaItem, tvInfo?: TVShowEpisodeInfo | null) => {
+    if (tvInfo) return formatEpisodeDisplayTitle(tvInfo);
+    return formatDisplayTitle(item.title, {
+      fileName: item.fileName,
+      year: item.year,
+      kind: activeProfileId === 'study' ? 'study' : 'entertainment',
+    });
+  };
 
   const cancelAutoPlayCountdown = () => {
     if (countdownIntervalRef.current) {
@@ -259,17 +363,22 @@ export default function Player() {
     cancelAutoPlayCountdown();
     setAutoPlayCountdown(5);
 
+    let remaining = 5;
     countdownIntervalRef.current = window.setInterval(() => {
-      setAutoPlayCountdown((prev: number | null) => {
-        if (prev === null || prev <= 1) {
-          cancelAutoPlayCountdown();
-          playNext();
-          return null;
-        }
-        return prev - 1;
-      });
-    }, 1000) as unknown as number;
+      remaining -= 1;
+      if (remaining > 0) setAutoPlayCountdown(remaining);
+      else {
+        cancelAutoPlayCountdown();
+        playNext();
+      }
+    }, 1000);
   };
+
+  useEffect(() => () => {
+    if (hudTimeoutRef.current !== null) window.clearTimeout(hudTimeoutRef.current);
+    if (countdownIntervalRef.current !== null) window.clearInterval(countdownIntervalRef.current);
+    void window.api?.stopCompatStream?.();
+  }, []);
 
   // Show HUD Overlay for keyboard actions
   const triggerHUD = (text: string) => {
@@ -280,22 +389,25 @@ export default function Player() {
     }, 800) as unknown as number;
   };
 
-  // Audio stream probing & codec diagnostics logger
+  // Fallback audio stream discovery (used only when FFprobe metadata is unavailable)
   const probeAudioTracks = () => {
     const video = videoRef.current;
     if (!video || !currentVideo) return;
+    if (probedAudioForRef.current === currentVideo.id) return;
 
     const detectedTracks: AudioTrackInfo[] = [];
-    const html5AudioTracks = (video as any).audioTracks;
+    const html5AudioTracks = (video as HTMLVideoElement & { audioTracks?: ArrayLike<AudioTrackInfo> }).audioTracks;
 
     if (html5AudioTracks && html5AudioTracks.length > 0) {
       for (let i = 0; i < html5AudioTracks.length; i++) {
         const t = html5AudioTracks[i];
         detectedTracks.push({
           id: t.id || `track_${i}`,
-          label: t.label || `Audio Track ${i + 1} (${t.language || 'Default'})`,
-          language: t.language || 'en',
-          enabled: t.enabled
+          label: t.label || `Audio Track ${i + 1}${t.language ? ` (${t.language})` : ''}`,
+          language: t.language || 'und',
+          audioIndex: i,
+          nativeSupported: true,
+          enabled: t.enabled,
         });
       }
     } else {
@@ -303,63 +415,124 @@ export default function Player() {
         id: 'track_0',
         label: 'Default Audio Track (Auto)',
         language: 'Default',
-        enabled: true
+        audioIndex: 0,
+        nativeSupported: true,
+        enabled: true,
       });
     }
 
     setAudioTracksList(detectedTracks);
-
-    // Codec Warning Check: Check for surround formats like AC3, DTS, TrueHD, EAC3
-    const fileNameUpper = (currentVideo.fileName || currentVideo.title || '').toUpperCase();
-    const codecUpper = (currentVideo.codec || '').toUpperCase();
-    
-    const isSurroundAudio = 
-      fileNameUpper.includes('AC3') || fileNameUpper.includes('AC-3') ||
-      fileNameUpper.includes('DTS') || fileNameUpper.includes('TRUEHD') ||
-      fileNameUpper.includes('EAC3') || fileNameUpper.includes('DDP5') ||
-      fileNameUpper.includes('DD5.1') || codecUpper.includes('DTS') || codecUpper.includes('AC3');
-
-    let unsupportedCodecName = '';
-    if (fileNameUpper.includes('DTS')) unsupportedCodecName = 'DTS';
-    else if (fileNameUpper.includes('TRUEHD')) unsupportedCodecName = 'Dolby TrueHD';
-    else if (fileNameUpper.includes('AC3') || fileNameUpper.includes('AC-3')) unsupportedCodecName = 'AC3 / Dolby Digital';
-    else if (fileNameUpper.includes('EAC3') || fileNameUpper.includes('DDP5')) unsupportedCodecName = 'E-AC3 / Dolby Digital+';
-
-    if (isSurroundAudio && unsupportedCodecName) {
-      setUnsupportedAudioCodecMessage(`Audio format (${unsupportedCodecName}) may require system hardware decoder passthrough.`);
-    } else {
-      setUnsupportedAudioCodecMessage(null);
-    }
-
-    // Diagnostic Console Logger
-    console.group('[LOCALFLIX AUDIO DIAGNOSTICS]');
-    console.log('Media Item ID:', currentVideo.id);
-    console.log('File Name:', currentVideo.fileName);
-    console.log('Container Type:', currentVideo.fileName.split('.').pop()?.toUpperCase());
-    console.log('Video Codec:', currentVideo.codec || 'H.264 / MP4');
-    console.log('Detected Audio Tracks:', detectedTracks.length);
-    console.log('Selected Audio Track:', detectedTracks[0]?.label || 'Default');
-    console.log('Surround Check:', isSurroundAudio ? `WARNING: ${unsupportedCodecName}` : 'STABLE (AAC/MP3/Opus)');
-    console.groupEnd();
   };
 
-  const handleSelectAudioTrack = (index: number) => {
+  const handleSelectAudioTrack = async (index: number) => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !currentVideo) return;
+    const targetTrack = audioTracksList[index];
+    const targetAudioIndex = targetTrack?.audioIndex ?? index;
+    const resumePos = Math.max(0, currentTime);
+    const wasPlaying = isPlaying;
 
     setSelectedAudioTrackIndex(index);
     setShowAudioTrackMenu(false);
 
-    const html5AudioTracks = (video as any).audioTracks;
-    if (html5AudioTracks && html5AudioTracks.length > 0) {
+    const html5AudioTracks = (video as HTMLVideoElement & { audioTracks?: ArrayLike<AudioTrackInfo> }).audioTracks;
+    if (html5AudioTracks && html5AudioTracks.length > 0 && !compatStateRef.current.active) {
       for (let i = 0; i < html5AudioTracks.length; i++) {
-        html5AudioTracks[i].enabled = (i === index);
+        html5AudioTracks[i].enabled = i === index;
       }
+      triggerHUD(`Audio: ${targetTrack?.label || `Track ${index + 1}`}`);
+      return;
+    }
+
+    if (!window.api?.probePlayback) {
+      video.muted = usePlayerStore.getState().muted;
+      video.volume = usePlayerStore.getState().volume;
       triggerHUD(`Audio Track ${index + 1} Selected`);
-    } else {
-      video.muted = false;
-      video.volume = volume;
-      triggerHUD(`Audio Track Refreshed`);
+      return;
+    }
+
+    // Preserve active media position, play/pause, volume, mute, and speed across track switch
+    savedProgressRef.current = resumePos;
+    committedSeekRef.current = { videoId: currentVideo.id, position: resumePos, duration };
+    switchingTrackRef.current = true;
+    const allowHevc = detectRuntimeHevcSupport();
+
+    try {
+      const cachedProbe =
+        probedProbeRef.current?.videoId === currentVideo.id ? probedProbeRef.current.probe : null;
+      const plan = cachedProbe
+        ? { ...cachedProbe, ...decidePlaybackPlan(cachedProbe, { audioIndex: targetAudioIndex, allowHevcNative: allowHevc }) }
+        : await window.api.probePlayback(currentVideo.id, {
+            audioIndex: targetAudioIndex,
+            allowHevc,
+          });
+      if (!plan) {
+        switchingTrackRef.current = false;
+        setCompatState((prev) => ({
+          ...prev,
+          loading: false,
+          error: 'Unable to prepare this audio track. Try another available track.',
+        }));
+        return;
+      }
+
+      if (plan.noAudio) {
+        switchingTrackRef.current = false;
+        setUnsupportedAudioCodecMessage('This video has no audio track.');
+        return;
+      }
+
+      setUnsupportedAudioCodecMessage(null);
+      setAudioTracksList((prev) =>
+        prev.map((t, i) => ({ ...t, enabled: i === index }))
+      );
+
+      if (plan.mode === 'direct') {
+        void window.api?.stopCompatStream?.();
+        compatSeededForRef.current = '';
+        setMetadataLoadedForId('');
+        setProgressLoadedForId(currentVideo.id);
+        setCompatState({
+          forId: currentVideo.id,
+          active: false,
+          mode: null,
+          offset: 0,
+          duration: plan.duration || duration || currentVideo.duration || 0,
+          audioIndex: targetAudioIndex,
+          audioTranscodeOnly: false,
+          reason: plan.reason,
+          error: null,
+          loading: false,
+          seeded: false,
+          attemptedForceTranscode: false,
+        });
+        setIsPlaying(wasPlaying);
+      } else {
+        compatSeededForRef.current = currentVideo.id;
+        setCompatState({
+          forId: currentVideo.id,
+          active: true,
+          mode: plan.mode,
+          offset: resumePos,
+          duration: plan.duration || duration || currentVideo.duration || 0,
+          audioIndex: targetAudioIndex,
+          audioTranscodeOnly: Boolean(plan.audioTranscodeOnly),
+          reason: plan.reason,
+          error: null,
+          loading: false,
+          seeded: true,
+          attemptedForceTranscode: false,
+        });
+        setIsPlaying(wasPlaying);
+      }
+      triggerHUD(`Audio: ${targetTrack?.label || `Track ${index + 1}`}`);
+    } catch {
+      switchingTrackRef.current = false;
+      setCompatState((prev) => ({
+        ...prev,
+        loading: false,
+        error: 'Unable to prepare this audio track. Try another available track.',
+      }));
     }
   };
 
@@ -389,70 +562,207 @@ export default function Player() {
   // Auto-scroll drawer to currently playing lesson
   useEffect(() => {
     if (showUpNextDrawer && currentLessonRef.current) {
-      setTimeout(() => {
+      const timer = window.setTimeout(() => {
         currentLessonRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }, 100);
+      return () => window.clearTimeout(timer);
     }
+    return undefined;
   }, [showUpNextDrawer, currentQueueIndex]);
+
+  const currentVideoRef = useRef(currentVideo);
+  currentVideoRef.current = currentVideo;
 
   // Initialize playback position, volume, and rate from SQLite/preferences
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !currentVideo) return;
+    if (!video || !currentId) {
+      compatSeededForRef.current = '';
+      probedAudioForRef.current = '';
+      probedProbeRef.current = null;
+      prefetchedNextForRef.current = '';
+      setProgressLoadedForId('');
+      setMetadataLoadedForId('');
+      setCompatState((prev) =>
+        prev.forId || prev.active
+          ? {
+              forId: '',
+              active: false,
+              mode: null,
+              offset: 0,
+              duration: 0,
+              audioIndex: 0,
+              audioTranscodeOnly: false,
+              reason: '',
+              error: null,
+              loading: false,
+              seeded: false,
+              attemptedForceTranscode: false,
+            }
+          : prev
+      );
+      return;
+    }
+    const activeVideo = currentVideoRef.current;
 
-    console.log('[PLAYBACK_INIT] Starting Media Session:', {
-      id: currentVideo.id,
-      title: currentVideo.title || currentVideo.fileName,
-      filePath: currentVideo.filePath,
-      streamUrl,
-      storeIsPlaying: isPlaying
+    // Stop any previous compat FFmpeg child and run lightweight cached FFprobe check for audio & container compatibility
+    let disposed = false;
+    compatSeededForRef.current = '';
+    probedAudioForRef.current = '';
+    probedProbeRef.current = null;
+    prefetchedNextForRef.current = '';
+    switchingTrackRef.current = false;
+    setUnsupportedAudioCodecMessage(null);
+    void window.api?.stopCompatStream?.();
+
+    const canProbe = Boolean(window.api?.probePlayback && !activeVideo?.streamUrl && !activeVideo?.src);
+    setCurrentTime(0);
+    setDuration(activeVideo?.duration && activeVideo.duration > 0 ? activeVideo.duration : 0);
+    setCompatState({
+      forId: currentId,
+      active: false,
+      mode: null,
+      offset: 0,
+      duration: 0,
+      audioIndex: 0,
+      audioTranscodeOnly: false,
+      reason: '',
+      error: null,
+      loading: canProbe,
+      seeded: false,
+      attemptedForceTranscode: false,
     });
+    if (canProbe && window.api?.probePlayback) {
+      const allowHevc = detectRuntimeHevcSupport();
+      void window.api.probePlayback(currentId, { allowHevc }).then((plan) => {
+        if (disposed) return;
+        if (!plan) {
+          setCompatState((prev) => ({
+            ...prev,
+            forId: currentId,
+            loading: false,
+            error: 'Could not read this media file. It may be corrupted or inaccessible.',
+          }));
+          return;
+        }
+        probedProbeRef.current = {
+          videoId: currentId,
+          probe: {
+            container: plan.container,
+            videoCodec: plan.videoCodec,
+            videoProfile: plan.videoProfile,
+            videoPixFmt: plan.videoPixFmt,
+            videoStartTime: plan.videoStartTime,
+            audioCodec: plan.audioCodec,
+            audioStreams: plan.audioStreams,
+            duration: plan.duration,
+            hasVideo: plan.hasVideo,
+            hasAudio: plan.hasAudio,
+          },
+        };
+        if (plan.audioStreams && plan.audioStreams.length > 0) {
+          probedAudioForRef.current = currentId;
+          const activeIdx = plan.selectedAudioIndex ?? 0;
+          setAudioTracksList(
+            plan.audioStreams.map((t) => ({
+              id: `audio_${t.audioIndex}`,
+              label: t.label,
+              language: t.language,
+              codec: t.codec,
+              audioIndex: t.audioIndex,
+              nativeSupported: t.nativeSupported,
+              enabled: t.audioIndex === activeIdx,
+            }))
+          );
+          const selPos = plan.audioStreams.findIndex((t) => t.audioIndex === activeIdx);
+          setSelectedAudioTrackIndex(selPos >= 0 ? selPos : 0);
+        } else if (plan.noAudio) {
+          probedAudioForRef.current = currentId;
+          setAudioTracksList([]);
+          setUnsupportedAudioCodecMessage('This video has no audio track.');
+        }
+
+        if (plan.mode === 'remux' || plan.mode === 'transcode') {
+          setCompatState({
+            forId: currentId,
+            active: true,
+            mode: plan.mode,
+            offset: 0,
+            duration: plan.duration || currentVideoRef.current?.duration || 0,
+            audioIndex: plan.selectedAudioIndex ?? 0,
+            audioTranscodeOnly: Boolean(plan.audioTranscodeOnly),
+            reason: plan.reason,
+            error: null,
+            loading: false,
+            seeded: false,
+            attemptedForceTranscode: false,
+          });
+        } else {
+          setCompatState((prev) => ({
+            ...prev,
+            forId: currentId,
+            loading: false,
+            duration: plan.duration || prev.duration,
+            audioIndex: plan.selectedAudioIndex ?? 0,
+          }));
+        }
+      }).catch(() => {
+        if (!disposed) {
+          // Graceful fallback: attempt direct native playback if probe temporarily fails
+          setCompatState((prev) => ({ ...prev, forId: currentId, loading: false }));
+        }
+      });
+    }
 
     cancelAutoPlayCountdown();
     setSelectedAudioTrackIndex(0);
     setShowAudioTrackMenu(false);
 
     // Phase 8: Load bookmarks, notes & video settings
-    fetchPlayerBookmarks(currentVideo.id);
-    fetchPlayerNotes(currentVideo.id);
+    void fetchPlayerBookmarks(currentId).catch(error => console.warn('Could not load bookmarks', error));
+    void fetchPlayerNotes(currentId).catch(error => console.warn('Could not load notes', error));
     if (window.api?.getVideoSettings) {
-      window.api.getVideoSettings(currentVideo.id).then((st: any) => {
-        if (st) {
+      window.api.getVideoSettings(currentId).then((st) => {
+        if (!disposed && st) {
           setVideoFilters(st);
-          if (st.playbackSpeed && videoRef.current) {
+          if (!useProfileStore.getState().activeProfile?.kind && st.playbackSpeed && videoRef.current) {
             setPlaybackSpeed(st.playbackSpeed);
             videoRef.current.playbackRate = st.playbackSpeed;
           }
         }
-      });
+      }).catch(error=>console.warn("Video settings unavailable",error));
     }
 
+    const { volume, muted, playbackSpeed } = usePlayerStore.getState();
     video.volume = volume;
     video.muted = muted;
     video.playbackRate = playbackSpeed;
 
     // Reset progress tracking variables
+    lastSavedTimeRef.current = 0;
     savedProgressRef.current = 0;
     isSeekingRef.current = false;
-    setIsProgressLoaded(false);
-    setIsMetadataLoaded(false);
+    setProgressLoadedForId('');
+    setMetadataLoadedForId('');
 
     // Retrieve lastPosition from SQLite
     if (window.api?.getProgress) {
-      window.api.getProgress(currentVideo.id).then((savedProgress) => {
+      window.api.getProgress(currentId).then((savedProgress) => {
+        if(disposed)return;
         if (savedProgress && typeof savedProgress.lastPosition === 'number' && savedProgress.lastPosition > 0) {
           savedProgressRef.current = savedProgress.lastPosition;
         }
-        setIsProgressLoaded(true);
+        setProgressLoadedForId(currentId);
       }).catch((e) => {
+        if(disposed)return;
         console.error('[PLAYBACK_INIT] Error fetching progress:', e);
-        setIsProgressLoaded(true);
+        setProgressLoadedForId(currentId);
       });
     } else {
-      setIsProgressLoaded(true);
+      setProgressLoadedForId(currentId);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentVideo?.id, playbackMode]);
+    return ()=>{disposed=true;};
+  }, [currentId, playbackMode, fetchPlayerBookmarks, fetchPlayerNotes, setVideoFilters, setPlaybackSpeed]);
 
   // Picture-in-Picture event bindings to handle transitions seamlessly
   useEffect(() => {
@@ -477,15 +787,21 @@ export default function Player() {
       video.removeEventListener('enterpictureinpicture', onEnterPiP);
       video.removeEventListener('leavepictureinpicture', onLeavePiP);
     };
-  }, [currentVideo?.id, playerMode]);
+  }, [currentId, playerMode, setPlayerMode]);
 
-  // Explicit Volume and Mute sync with HTML5 video element
+  // Explicit Volume, Mute, and Playback Speed sync with HTML5 video element (incl. compat stream reloads)
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
     video.volume = volume;
     video.muted = muted;
-  }, [volume, muted]);
+  }, [volume, muted, streamUrl]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.playbackRate = playbackSpeed;
+  }, [playbackSpeed, streamUrl]);
 
   // Pomodoro Study Timer Effect
   useEffect(() => {
@@ -516,26 +832,20 @@ export default function Player() {
         // Read live profile state directly to prevent stale closure issues
         const liveProfile = useProfileStore.getState().activeProfile;
         const liveConfig = getProfileConfig(liveProfile);
-        const liveIsStudy = Boolean(
-          liveProfile &&
-          (liveConfig.branding.type === 'education' ||
-           liveProfile.name?.toLowerCase().includes('study') ||
-           liveProfile.id === 'study')
-        );
+        const liveIsStudy=liveConfig.branding.type==='education';
 
         if (liveIsStudy && currentVideo) {
-          recordActiveStudySeconds(1);
-          const isComp = Boolean(currentVideo.watchHistory?.completed) || (video.duration > 0 && video.currentTime / video.duration >= 0.9);
+          const isComp = Boolean(currentVideo.watchHistory?.completed);
           studySessionEngine.startOrResumeSession(currentVideo.id, currentVideo.title || currentVideo.fileName, undefined);
           studySessionEngine.tickActiveSecond(isComp);
-          recordActiveStudyTick(currentVideo.id, currentVideo.title || currentVideo.fileName, undefined, isComp);
+
         }
 
         if (Math.abs(video.currentTime - lastObservedTime) < 0.01) {
           freezeCount++;
           if (freezeCount >= 2) {
             console.warn('[WATCHDOG] Frame presentation stall detected. Kickstarting decoder...');
-            video.play().catch(() => {});
+            video.play().catch(error => console.warn('Could not restart playback', error));
             freezeCount = 0;
           }
         } else {
@@ -546,7 +856,7 @@ export default function Player() {
     }, 1000);
 
     return () => window.clearInterval(watchdog);
-  }, [isPlaying, currentVideo?.id, playerMode]);
+  }, [isPlaying, currentVideo, playerMode]);
 
   // Session State Machine event synchronization
   useEffect(() => {
@@ -574,35 +884,50 @@ export default function Player() {
     };
   }, [currentVideo?.id]);
 
-  // Play/Pause sync
+  // Play/Pause sync (skip while streamUrl is temporarily empty during probe/episode handoff)
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !streamUrl) return;
 
     if (isPlaying) {
-      video.play().catch(() => setIsPlaying(false));
+      video.play().catch(() => {if(video.paused&&video===videoRef.current)setIsPlaying(false)});
     } else {
       video.pause();
     }
-  }, [isPlaying, setIsPlaying]);
+  }, [isPlaying, streamUrl, setIsPlaying]);
+
+  // Lightweight next-episode metadata prefetch (warms FFprobe cache only — zero FFmpeg or media buffering)
+  useEffect(() => {
+    if (!currentId || !isPlaying || !window.api?.probePlayback) return;
+    const nextItem = getNextPlayableItem(videoQueue, currentQueueIndex, repeat);
+    if (!nextItem || nextItem.id === currentId || prefetchedNextForRef.current === nextItem.id) return;
+    const timer = window.setTimeout(() => {
+      if (prefetchedNextForRef.current === nextItem.id) return;
+      prefetchedNextForRef.current = nextItem.id;
+      void window.api
+        ?.probePlayback?.(nextItem.id, { allowHevc: detectRuntimeHevcSupport() })
+        .catch(() => {});
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [currentId, isPlaying, videoQueue, currentQueueIndex, repeat]);
 
   // Periodic watch progress synchronizer (runs every 3.5 seconds)
   useEffect(() => {
-    if (!isPlaying || !videoRef.current || !currentVideo) return;
+    if (!isPlaying || !videoRef.current || !currentId) return;
 
-    const interval = window.setInterval(async () => {
-      if (videoRef.current && window.api?.saveProgress) {
-        const cTime = videoRef.current.currentTime;
-        const dur = videoRef.current.duration;
-        if (dur > 0) {
-          await window.api.saveProgress(currentVideo.id, Math.round(cTime), Math.round(dur));
-        }
+    const interval = window.setInterval(() => {
+      if (compatStateRef.current.loading || compatStateRef.current.error || draggingSeekRef.current) return;
+      if (!videoRef.current) return;
+      const compat = compatStateRef.current;
+      const cTime = compat.active ? compat.offset + videoRef.current.currentTime : videoRef.current.currentTime;
+      const dur = compat.active && compat.duration > 0 ? compat.duration : videoRef.current.duration;
+      if (dur > 0 && cTime > 0) {
+        void usePlayerStore.getState().commitProgress(currentId, cTime, dur);
       }
     }, 3500);
 
     return () => window.clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlaying, currentVideo?.id]);
+  }, [isPlaying, currentId]);
 
   // Screenshot capture logic with Clipboard copy & Disk save
   const takeScreenshot = async () => {
@@ -627,11 +952,11 @@ export default function Player() {
         // 2. Copy image to Clipboard if supported
         try {
           canvas.toBlob((blob) => {
-            if (blob && navigator.clipboard && (window as any).ClipboardItem) {
-              navigator.clipboard.write([new (window as any).ClipboardItem({ 'image/png': blob })]);
+            if (blob && navigator.clipboard && window.ClipboardItem) {
+              void navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]).catch(error=>console.warn('Clipboard unavailable',error));
             }
           });
-        } catch (e) {
+        } catch {
           // ignore clipboard errors
         }
 
@@ -647,18 +972,52 @@ export default function Player() {
     }
   };
 
+  const captureOutgoingSnapshot = () => {
+    if (!currentVideo) return undefined;
+    const committed =
+      committedSeekRef.current?.videoId === currentVideo.id ? committedSeekRef.current : null;
+    const compat = compatStateRef.current;
+    const elTime = videoRef.current
+      ? compat.active
+        ? compat.offset + videoRef.current.currentTime
+        : videoRef.current.currentTime
+      : 0;
+    const elDur = videoRef.current
+      ? compat.active && compat.duration > 0
+        ? compat.duration
+        : videoRef.current.duration
+      : 0;
+    const dur =
+      (Number.isFinite(elDur) && elDur > 0 ? elDur : 0) ||
+      committed?.duration ||
+      duration ||
+      currentVideo.duration ||
+      0;
+    if (committed) {
+      return {
+        position: committed.position,
+        duration: dur,
+        allowZero: committed.position === 0,
+      };
+    }
+    const pos = elTime > 0 ? elTime : currentTime;
+    return { position: pos, duration: dur };
+  };
+
   const handlePreviousVideo = () => {
-    if (currentQueueIndex > 0) {
-      persistCurrentProgress(currentTime, duration);
-      playPrevious();
+    if (getPreviousPlayableItem(videoQueue, currentQueueIndex)) {
+      const outgoing = captureOutgoingSnapshot();
+      committedSeekRef.current = null;
+      playPrevious(outgoing);
       triggerHUD('Previous Video');
     }
   };
 
   const handleNextVideo = () => {
-    if (currentQueueIndex < videoQueue.length - 1 || repeat === 'all') {
-      persistCurrentProgress(currentTime, duration);
-      playNext();
+    if (getNextPlayableItem(videoQueue, currentQueueIndex, repeat)) {
+      const outgoing = captureOutgoingSnapshot();
+      committedSeekRef.current = null;
+      playNext(outgoing);
       triggerHUD('Next Video');
     }
   };
@@ -811,55 +1170,141 @@ export default function Player() {
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlaying, volume, muted, currentVideo, playerMode, currentQueueIndex, videoQueue.length, repeat]);
+  });
 
   const handleClosePlayer = async () => {
     cancelAutoPlayCountdown();
-    if (videoRef.current && currentVideo && window.api?.saveProgress) {
-      await window.api.saveProgress(
-        currentVideo.id,
-        Math.round(videoRef.current.currentTime),
-        Math.round(videoRef.current.duration || duration || 0)
-      );
+    if (currentVideo && !compatStateRef.current.loading && !compatStateRef.current.error) {
+      const outgoing = captureOutgoingSnapshot();
+      committedSeekRef.current = null;
+      if (outgoing) {
+        await usePlayerStore
+          .getState()
+          .commitProgress(currentVideo.id, outgoing.position, outgoing.duration, {
+            allowZero: outgoing.allowZero,
+            profileId: currentVideo.profileId,
+          });
+      }
     }
-    useMediaStore.getState().fetchLibrary();
+    compatSeededForRef.current = '';
+    probedAudioForRef.current = '';
+    probedProbeRef.current = null;
+    prefetchedNextForRef.current = '';
+    setProgressLoadedForId('');
+    setMetadataLoadedForId('');
+    setCompatState({
+      forId: '',
+      active: false,
+      mode: null,
+      offset: 0,
+      duration: 0,
+      audioIndex: 0,
+      audioTranscodeOnly: false,
+      reason: '',
+      error: null,
+      loading: false,
+      seeded: false,
+      attemptedForceTranscode: false,
+    });
+    void window.api?.stopCompatStream?.();
     stopVideo();
   };
 
-  const persistCurrentProgress = async (curTime: number, dur: number) => {
-    if (currentVideo && window.api?.saveProgress) {
-      await window.api.saveProgress(currentVideo.id, Math.round(curTime), Math.round(dur || duration || 0));
-      useMediaStore.getState().fetchLibrary();
+  const persistCurrentProgress = async (curTime: number, dur: number, allowZero = false) => {
+    if (compatStateRef.current.loading || compatStateRef.current.error) return;
+    if (currentVideo) {
+      await usePlayerStore
+        .getState()
+        .commitProgress(currentVideo.id, curTime, dur || duration || 0, {
+          allowZero,
+          profileId: currentVideo.profileId,
+        });
+    }
+  };
+
+  const seekTo = (targetSeconds: number, options: { commit?: boolean } = {}) => {
+    const maxDur = compatStateRef.current.active && compatStateRef.current.duration > 0
+      ? compatStateRef.current.duration
+      : duration;
+    const clamped = Math.max(0, maxDur > 0 ? Math.min(maxDur, targetSeconds) : targetSeconds);
+    setCurrentTime(clamped);
+    usePlayerStore.getState().setProgress(clamped, maxDur);
+    if (currentVideo) {
+      committedSeekRef.current = { videoId: currentVideo.id, position: clamped, duration: maxDur };
+      lastSavedTimeRef.current = clamped;
+    }
+    if (compatStateRef.current.active) {
+      // Avoid spawning intermediate FFmpeg processes during continuous slider dragging;
+      // flushPendingSeekCommit commits the final target once on pointer/key release.
+      if (options.commit !== false) {
+        setCompatState((prev) => ({ ...prev, offset: clamped, error: null }));
+        void persistCurrentProgress(clamped, maxDur, clamped === 0);
+      }
+      return;
+    }
+    if (videoRef.current) {
+      const wasPlaying = isPlaying;
+      videoRef.current.currentTime = clamped;
+      if (options.commit !== false) {
+        void persistCurrentProgress(clamped, maxDur, clamped === 0);
+      }
+      if (wasPlaying && videoRef.current.paused) {
+        videoRef.current.play().catch(() => {});
+      }
+    }
+  };
+
+  const flushPendingSeekCommit = () => {
+    draggingSeekRef.current = false;
+    const pending = committedSeekRef.current;
+    if (pending && currentVideo && pending.videoId === currentVideo.id) {
+      if (compatStateRef.current.active) {
+        setCompatState((prev) => ({ ...prev, offset: pending.position, error: null }));
+      }
+      void persistCurrentProgress(pending.position, pending.duration, pending.position === 0);
     }
   };
 
   const togglePlay = () => {
     cancelAutoPlayCountdown();
     const nextState = !isPlaying;
+    if (videoRef.current) {
+      if (!nextState) {
+        // Pause synchronously before reading currentTime so the persisted timestamp matches the frozen frame
+        videoRef.current.pause();
+      }
+      const compat = compatStateRef.current;
+      const committed =
+        committedSeekRef.current?.videoId === currentVideo?.id ? committedSeekRef.current : null;
+      const elPos = compat.active ? compat.offset + videoRef.current.currentTime : videoRef.current.currentTime;
+      const pos = committed && isSeekingRef.current ? committed.position : elPos;
+      const dur = compat.active && compat.duration > 0 ? compat.duration : videoRef.current.duration;
+      committedSeekRef.current = null;
+      void persistCurrentProgress(pos, dur);
+    }
     setIsPlaying(nextState);
     triggerHUD(nextState ? 'Play' : 'Pause');
-    if (videoRef.current) {
-      persistCurrentProgress(videoRef.current.currentTime, videoRef.current.duration);
-    }
   };
 
   const handleTimeUpdate = () => {
     if (videoRef.current) {
-      const nowTime = videoRef.current.currentTime;
+      const compat = compatStateRef.current;
+      const nowTime = compat.active ? compat.offset + videoRef.current.currentTime : videoRef.current.currentTime;
+      const effectiveDur = compat.active && compat.duration > 0 ? compat.duration : (videoRef.current.duration || 0);
       setCurrentTime(nowTime);
+      usePlayerStore.getState().setProgress(nowTime, effectiveDur);
 
       // Phase 8: A-B Loop Auto-Rewind
       if (abLoop.active && abLoop.pointA !== null && abLoop.pointB !== null) {
         if (nowTime >= abLoop.pointB) {
-          videoRef.current.currentTime = abLoop.pointA;
+          seekTo(abLoop.pointA);
           triggerHUD('A-B Loop Rewind');
         }
       }
 
       if (Math.abs(nowTime - lastSavedTimeRef.current) >= 10) {
         lastSavedTimeRef.current = nowTime;
-        persistCurrentProgress(nowTime, videoRef.current.duration);
+        persistCurrentProgress(nowTime, effectiveDur);
       }
     }
   };
@@ -867,61 +1312,139 @@ export default function Player() {
   const handleLoadedMetadata = () => {
     const video = videoRef.current;
     if (!video) return;
-    console.log('[PLAYBACK_LOG] Metadata Loaded:', {
-      duration: video.duration,
-      videoWidth: video.videoWidth,
-      videoHeight: video.videoHeight,
-      readyState: video.readyState,
-      networkState: video.networkState,
-      currentTime: video.currentTime
-    });
-    setDuration(video.duration);
-    setIsMetadataLoaded(true);
+    // Restore active volume, mute, and playback speed immediately on every native or compat source reload
+    const livePlayer = usePlayerStore.getState();
+    video.volume = livePlayer.volume;
+    video.muted = livePlayer.muted;
+    video.playbackRate = livePlayer.playbackSpeed;
+
+    const compat = compatStateRef.current;
+    const effectiveDur = compat.active && compat.duration > 0 ? compat.duration : video.duration;
+    if (Number.isFinite(effectiveDur) && effectiveDur > 0) {
+      setDuration(effectiveDur);
+      if (currentVideo && (!currentVideo.duration || currentVideo.duration <= 0)) {
+        useMediaStore.getState().updateDuration(currentVideo.id, effectiveDur);
+        const existingPos = currentVideo.watchHistory?.lastPosition || 0;
+        if (existingPos > 0) {
+          void usePlayerStore.getState().commitProgress(currentVideo.id, existingPos, effectiveDur);
+        }
+      }
+    }
+    switchingTrackRef.current = false;
+    if (currentId) setMetadataLoadedForId(currentId);
     probeAudioTracks();
   };
 
   const handleCanPlay = () => {
     const video = videoRef.current;
     if (!video) return;
-    console.log('[PLAYBACK_LOG] CanPlay Event Fired:', {
-      readyState: video.readyState,
-      networkState: video.networkState,
-      currentTime: video.currentTime,
-      storeIsPlaying: isPlaying
-    });
     if (isPlaying && video.paused) {
-      video.play().catch((err: any) => console.warn('[PLAYBACK_LOG] Play error on canplay:', err));
+      video.play().catch((err: unknown) => console.warn('[PLAYBACK_LOG] Play error on canplay:', err));
     }
   };
 
   const handleVideoError = (e: React.SyntheticEvent<HTMLVideoElement, Event>) => {
     const video = e.currentTarget;
+    if (compatStateRef.current.loading) return;
+    if (streamUrl && video.getAttribute('src') && video.getAttribute('src') !== streamUrl) return;
     const err = video.error;
     console.error('[PLAYBACK_ERROR] Media Element Error:', {
       code: err?.code,
       message: err?.message,
-      src: video.currentSrc || video.src || streamUrl,
-      currentVideoPath: currentVideo?.filePath,
+      mediaId: currentVideo?.id,
       readyState: video.readyState,
       networkState: video.networkState
     });
+    if (!currentVideo || !window.api?.probePlayback) return;
+    const compat = compatStateRef.current;
+    if (!compat.active) {
+      const resumeAt = playbackMode === 'resume' && savedProgressRef.current > 0 ? savedProgressRef.current : 0;
+      setCompatState((prev) => ({ ...prev, loading: true, error: null }));
+      void window.api.probePlayback(currentVideo.id, {
+        audioIndex: compat.audioIndex,
+        allowHevc: detectRuntimeHevcSupport(),
+      }).then((plan) => {
+        if (plan && (plan.hasVideo || plan.hasAudio)) {
+          setCompatState({
+            forId: currentVideo.id,
+            active: true,
+            mode: plan.mode === 'direct' ? 'remux' : plan.mode,
+            offset: resumeAt,
+            duration: plan.duration || currentVideo.duration || 0,
+            audioIndex: plan.selectedAudioIndex ?? compat.audioIndex,
+            audioTranscodeOnly: Boolean(plan.audioTranscodeOnly),
+            reason: plan.mode === 'direct' ? 'Fallback remux to fragmented MP4' : plan.reason,
+            error: null,
+            loading: false,
+            seeded: true,
+            attemptedForceTranscode: false,
+          });
+          triggerHUD('Preparing compatible audio…');
+        } else {
+          setCompatState((prev) => ({
+            ...prev,
+            loading: false,
+            error: 'This media file cannot be decoded. It may be corrupted or in an unsupported format.',
+          }));
+        }
+      }).catch(() => {
+        setCompatState((prev) => ({
+          ...prev,
+          loading: false,
+          error: 'Unable to prepare this audio track. Try another available track.',
+        }));
+      });
+    } else if (!compat.attemptedForceTranscode) {
+      setCompatState((prev) => ({
+        ...prev,
+        mode: 'transcode',
+        reason: 'Transcoding video and audio for compatibility',
+        attemptedForceTranscode: true,
+        error: null,
+      }));
+    } else {
+      setCompatState((prev) => ({
+        ...prev,
+        loading: false,
+        error: prev.audioTranscodeOnly
+          ? 'Unable to prepare this audio track. Try another available track.'
+          : 'Compatibility playback failed. Verify the source file is readable and intact.',
+      }));
+    }
   };
 
-  // Coordinated effect: performs seek only when both db progress and video metadata are fully loaded
+  // Coordinated effect: performs seek only when DB progress and probe/metadata belong strictly to currentId
   useEffect(() => {
-    if (!isProgressLoaded || !isMetadataLoaded) return;
+    if (!isProgressLoaded || !currentId) return;
+    if (compatState.forId !== currentId || compatState.loading) return;
 
+    if (compatState.active) {
+      if (compatState.seeded) return;
+      compatSeededForRef.current = currentId;
+      const dur = compatState.duration || duration || currentVideo?.duration || 0;
+      const savedPos = savedProgressRef.current;
+      const ended = dur > 0 && savedPos >= dur;
+      if (playbackMode === 'resume' && savedPos > 0 && !ended && !currentVideo?.watchHistory?.completed && compatState.offset === 0) {
+        setCompatState((prev) => ({ ...prev, offset: savedPos, seeded: true }));
+        setCurrentTime(savedPos);
+      } else {
+        setCompatState((prev) => ({ ...prev, seeded: true }));
+      }
+      return;
+    }
+
+    if (!isMetadataLoaded) return;
     const video = videoRef.current;
-    if (!video || !currentVideo) return;
+    if (!video) return;
 
     const dur = video.duration || duration;
     const savedPos = savedProgressRef.current;
     let targetTime = 0;
 
-    const completionThreshold = dur > 0 ? dur * 0.95 : 0;
+    const ended=dur>0 && savedPos>=dur;
 
     if (playbackMode === 'resume') {
-      if (savedPos <= 0 || (completionThreshold > 0 && savedPos >= completionThreshold)) {
+      if (savedPos <= 0 || ended || currentVideo?.watchHistory?.completed) {
         targetTime = 0;
       } else {
         targetTime = savedPos;
@@ -936,43 +1459,40 @@ export default function Player() {
       isSeekingRef.current = true;
       video.currentTime = targetTime;
     }
-  }, [isProgressLoaded, isMetadataLoaded, currentVideo?.id, playbackMode]);
+  }, [isProgressLoaded, isMetadataLoaded, currentId, playbackMode, duration, setIsPlaying, currentVideo?.watchHistory?.completed, currentVideo?.duration, compatState.forId, compatState.loading, compatState.active, compatState.seeded, compatState.duration, compatState.offset]);
 
   const handleSeeked = () => {
     const video = videoRef.current;
     if (!video) return;
 
+    const compat = compatStateRef.current;
+    const settledPos = compat.active ? compat.offset + video.currentTime : video.currentTime;
+    const effectiveDur = compat.active && compat.duration > 0 ? compat.duration : (video.duration || duration || 0);
+
     if (isSeekingRef.current) {
       isSeekingRef.current = false;
       setIsPlaying(true);
+    } else if (!draggingSeekRef.current && currentVideo && effectiveDur > 0 && Number.isFinite(settledPos)) {
+      committedSeekRef.current = { videoId: currentVideo.id, position: settledPos, duration: effectiveDur };
+      lastSavedTimeRef.current = settledPos;
+      void persistCurrentProgress(settledPos, effectiveDur, settledPos === 0);
     }
 
     if (isPlaying && video.paused) {
-      video.play().catch((err: any) => {
+      video.play().catch((err: unknown) => {
         console.warn('[PLAYER] Auto play error after seek:', err);
       });
     }
   };
 
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = parseFloat(e.target.value);
-    setCurrentTime(val);
-    if (videoRef.current) {
-      const wasPlaying = isPlaying;
-      videoRef.current.currentTime = val;
-      if (wasPlaying && videoRef.current.paused) {
-        videoRef.current.play().catch(() => {});
-      }
-    }
+    draggingSeekRef.current = true;
+    seekTo(parseFloat(e.target.value), { commit: false });
   };
 
   const handleSkip = (seconds: number) => {
-    if (videoRef.current) {
-      const nextTime = Math.min(Math.max(0, videoRef.current.currentTime + seconds), duration);
-      videoRef.current.currentTime = nextTime;
-      setCurrentTime(nextTime);
-      triggerHUD(seconds > 0 ? `+${seconds}s` : `${seconds}s`);
-    }
+    seekTo(currentTime + seconds);
+    triggerHUD(seconds > 0 ? `+${seconds}s` : `${seconds}s`);
   };
 
   const toggleFullscreen = () => {
@@ -980,7 +1500,7 @@ export default function Player() {
     if (!playerEl) return;
 
     if (!document.fullscreenElement) {
-      playerEl.requestFullscreen().catch((err: any) => console.error(err));
+      playerEl.requestFullscreen().catch((err: unknown) => console.error(err));
       triggerHUD('Fullscreen On');
     } else {
       document.exitFullscreen();
@@ -1031,34 +1551,52 @@ export default function Player() {
   // Video completion callback
   const handleVideoEnded = async () => {
     setIsPlaying(false);
-    if (videoRef.current && window.api?.saveProgress && currentVideo) {
-      await window.api.saveProgress(currentVideo.id, Math.round(duration), Math.round(duration));
-      useMediaStore.getState().fetchLibrary();
+    if (videoRef.current && currentVideo && duration > 0) {
+      committedSeekRef.current = null;
+      await usePlayerStore
+        .getState()
+        .commitProgress(currentVideo.id, duration, duration, {
+          profileId: currentVideo.profileId,
+        });
     }
     
     if (repeat === 'one') {
-      if (videoRef.current) {
-        videoRef.current.currentTime = 0;
-        setCurrentTime(0);
-        setIsPlaying(true);
-        triggerHUD('Replaying...');
-      }
-    } else if (autoPlayNext && (currentQueueIndex < videoQueue.length - 1 || repeat === 'all')) {
+      seekTo(0);
+      setIsPlaying(true);
+      triggerHUD('Replaying...');
+    } else if (autoPlayNext && getNextPlayableItem(videoQueue, currentQueueIndex, repeat)) {
       startAutoPlayNextCountdown();
-    } else if (currentQueueIndex < videoQueue.length - 1 || repeat === 'all') {
+    } else if (getNextPlayableItem(videoQueue, currentQueueIndex, repeat)) {
       triggerHUD('Playback Finished');
+    } else if (contextSource === 'series') {
+      triggerHUD('No more episodes available');
     } else {
       handleClosePlayer();
     }
   };
 
+  useEffect(()=>{
+    if(!currentId||!autoPlayNext){
+      if(countdownIntervalRef.current)window.clearInterval(countdownIntervalRef.current)
+      countdownIntervalRef.current=null
+      setAutoPlayCountdown(null)
+    }
+  },[currentId,autoPlayNext])
   if (playerMode === 'hidden' || !currentVideo) return null;
 
   const remainingTime = Math.max(0, duration - currentTime);
-  const nextVideo = currentQueueIndex < videoQueue.length - 1 ? videoQueue[currentQueueIndex + 1] : repeat === 'all' && videoQueue.length > 0 ? videoQueue[0] : null;
+  const prevVideo = getPreviousPlayableItem(videoQueue, currentQueueIndex);
+  const nextVideo = getNextPlayableItem(videoQueue, currentQueueIndex, repeat);
+  const currentTvInfo =
+    seriesMeta?.parsedById.get(currentVideo.id) ||
+    parseTVShowEpisode(currentVideo.fileName, currentVideo.title, currentVideo);
+  const nextTvInfo = nextVideo
+    ? seriesMeta?.parsedById.get(nextVideo.id) ||
+      parseTVShowEpisode(nextVideo.fileName, nextVideo.title, nextVideo)
+    : null;
 
   return (
-    <div 
+    <div
       data-tour="player-overlay" 
       className={
         playerMode === 'mini'
@@ -1102,9 +1640,12 @@ export default function Player() {
       )}
 
       {/* HTML5 video viewport */}
-      <video
+      <video data-localflix-player
+        data-compat-offset={compatState.active ? String(compatState.offset) : '0'}
+        data-compat-duration={compatState.active && compatState.duration > 0 ? String(compatState.duration) : '0'}
         ref={videoRef}
-        src={streamUrl}
+        crossOrigin="anonymous"
+        src={streamUrl || undefined}
         className={`absolute inset-0 w-full h-full object-contain ${audioMode && playerMode !== 'mini' ? 'opacity-0 pointer-events-none' : 'opacity-100'}`}
         style={{
           filter: `brightness(${videoFilters.brightness * (cinemaMode ? 0.98 : 1)}%) contrast(${videoFilters.contrast * (cinemaMode ? 1.06 : 1)}%) saturate(${videoFilters.saturation * (cinemaMode ? 1.08 : 1)}%)`
@@ -1116,7 +1657,6 @@ export default function Player() {
         onError={handleVideoError}
         onSeeked={handleSeeked}
         onEnded={handleVideoEnded}
-        onWaiting={() => console.log('[PLAYBACK_LOG] Video buffering range...')}
         onStalled={() => {
           if (videoRef.current && isPlaying) {
             console.warn('[PLAYBACK_LOG] Stalled event fired. Executing auto recovery...');
@@ -1124,11 +1664,7 @@ export default function Player() {
           }
         }}
         onPlaying={() => {
-          console.log('[PLAYBACK_LOG] Playing confirmed');
           if (!isPlaying) setIsPlaying(true);
-        }}
-        onPause={() => {
-          console.log('[PLAYBACK_LOG] Pause confirmed');
         }}
         preload="auto"
       />
@@ -1201,8 +1737,8 @@ export default function Player() {
           <div className="flex items-center justify-center gap-3">
             <button
               onClick={handlePreviousVideo}
-              disabled={currentQueueIndex <= 0}
-              className={`p-1.5 transition-colors ${currentQueueIndex <= 0 ? 'text-zinc-600' : 'text-white hover:text-emerald-400'}`}
+              disabled={!prevVideo}
+              className={`p-1.5 transition-colors ${!prevVideo ? 'text-zinc-600' : 'text-white hover:text-emerald-400'}`}
               title="Previous Video"
             >
               <SkipBack className="w-4 h-4 fill-current" />
@@ -1217,8 +1753,8 @@ export default function Player() {
 
             <button
               onClick={handleNextVideo}
-              disabled={currentQueueIndex >= videoQueue.length - 1 && repeat !== 'all'}
-              className={`p-1.5 transition-colors ${currentQueueIndex >= videoQueue.length - 1 && repeat !== 'all' ? 'text-zinc-600' : 'text-white hover:text-emerald-400'}`}
+              disabled={!nextVideo}
+              className={`p-1.5 transition-colors ${!nextVideo ? 'text-zinc-600' : 'text-white hover:text-emerald-400'}`}
               title="Next Video"
             >
               <SkipForward className="w-4 h-4 fill-current" />
@@ -1243,6 +1779,39 @@ export default function Player() {
             </div>
           )}
 
+          {/* Compatibility Playback Error Overlay */}
+          {compatState.error && (
+            <div className="absolute inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-6">
+              <div className="max-w-md w-full bg-zinc-950 border border-red-500/40 rounded-2xl p-6 space-y-4 text-center shadow-2xl">
+                <h3 className="text-base font-extrabold text-white font-outfit">Playback Unavailable</h3>
+                <p className="text-xs text-zinc-300 leading-relaxed">{compatState.error}</p>
+                <div className="flex items-center justify-center gap-3">
+                  <button
+                    onClick={() => {
+                      setCompatState((prev) => ({
+                        ...prev,
+                        active: true,
+                        mode: 'transcode',
+                        seeded: true,
+                        attemptedForceTranscode: true,
+                        error: null,
+                      }));
+                    }}
+                    className="px-4 py-2 rounded-xl bg-accent hover:opacity-90 text-white text-xs font-bold"
+                  >
+                    Retry Compatibility Mode
+                  </button>
+                  <button
+                    onClick={handleClosePlayer}
+                    className="px-4 py-2 rounded-xl bg-zinc-900 border border-zinc-700 text-zinc-200 hover:text-white text-xs font-bold"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Unsupported Audio Codec Warning Banner Overlay */}
           {unsupportedAudioCodecMessage && (
             <div className="absolute top-20 left-1/2 -translate-x-1/2 bg-amber-955/90 border border-amber-500/40 text-amber-200 text-xs font-bold px-4 py-2 rounded-xl shadow-2xl z-40 flex items-center gap-3 backdrop-blur-md animate-fade-in max-w-lg select-none">
@@ -1262,7 +1831,7 @@ export default function Player() {
             <div className="absolute bottom-28 left-1/2 -translate-x-1/2 bg-zinc-950/95 border border-red-500/30 rounded-2xl p-4 shadow-2xl z-40 flex items-center gap-4 backdrop-blur-md animate-fade-in max-w-md w-full">
               <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0 relative border border-zinc-800">
                 <MediaArtwork
-                  src={nextVideo.posterPath || (nextVideo as any).thumbnail}
+                  src={nextVideo.posterPath || nextVideo.thumbnail}
                   title={nextVideo.title}
                   type={nextVideo.type || nextVideo.mediaType}
                   className="w-full h-full"
@@ -1280,7 +1849,7 @@ export default function Player() {
                   </span>
                 </div>
                 <h4 className="text-sm font-extrabold text-white truncate font-outfit">
-                  {parseFileName(nextVideo.title || nextVideo.fileName).title}
+                  {formatQueueTitle(nextVideo, nextTvInfo)}
                 </h4>
               </div>
               <div className="flex items-center gap-2 shrink-0">
@@ -1308,21 +1877,137 @@ export default function Player() {
           {/* Up Next / Course Navigation Drawer Panel */}
           {showUpNextDrawer && (() => {
             const isStudy = profileConfig.branding.type === 'education';
+            const isSeriesQueue = !isStudy && contextSource === 'series';
             const isCourse = isStudy || (currentVideo.mediaType || currentVideo.type || '').toUpperCase() === 'COURSE' || videoQueue.length > 1;
             const isLastLesson = currentQueueIndex === videoQueue.length - 1;
+            const upcomingItems = getUpcomingEpisodes(videoQueue, currentQueueIndex);
 
-            const completedLessonsCount = videoQueue.filter((i) => {
-              const dur = i.watchHistory?.duration || i.duration || 0;
-              const pos = i.watchHistory?.lastPosition || 0;
-              return i.watchHistory?.completed || (dur > 0 && pos / dur >= 0.9);
-            }).length;
+            const completedLessonsCount = videoQueue.filter(i=>i.watchHistory?.completed).length;
             const coursePct = videoQueue.length > 0 ? Math.round((completedLessonsCount / videoQueue.length) * 100) : 0;
             const courseName = currentVideo.folder || parseFileName(currentVideo.title || currentVideo.fileName).title;
+            const currentSeasonNum = currentTvInfo?.season;
+            const upcomingHeading = getRecommendationSectionTitle(
+              currentVideo,
+              activeProfileId,
+              isLastLesson,
+              currentSeasonNum
+            );
+
+            const renderQueueRow = (
+              item: MediaItem,
+              queueIdx: number,
+              isCurrent: boolean,
+              isNext: boolean
+            ) => {
+              const canonical = allMediaById.get(item.id) || item;
+              const liveHistory = canonical.watchHistory ?? item.watchHistory;
+              const tvEpisode =
+                seriesMeta?.parsedById.get(item.id) ||
+                (!isStudy ? parseTVShowEpisode(item.fileName, item.title, item) : null);
+              // Single clean primary title (series name only for TV episodes so S01E01 is never repeated twice)
+              const rowTitle = isSeriesQueue && tvEpisode ? tvEpisode.showName : formatQueueTitle(canonical, null);
+              const mergedItem = canonical.duration && canonical.duration > 0 ? canonical : item;
+              const subtitle = formatQueueItemSubtitle(mergedItem, isStudy, tvEpisode);
+
+              const savedPos = isCurrent ? currentTime : liveHistory?.lastPosition || 0;
+              const totalDur = (isCurrent ? duration : 0) || liveHistory?.duration || mergedItem.duration || 0;
+              const progressPct = Math.round(calculateResumePercentage(savedPos, totalDur));
+              const isCompleted = Boolean(liveHistory?.completed);
+              const isStarted = !isCompleted && progressPct > 0;
+              const isPrev = queueIdx === currentQueueIndex - 1;
+              const isVisibleUpcoming = queueIdx > currentQueueIndex + 1 && queueIdx <= currentQueueIndex + 5;
+              // Prioritize visible Up Next rows (current -> immediate next -> previous + top upcoming) ahead of off-screen library cards
+              const artPriority: ArtPriority = isCurrent
+                ? 'hero'
+                : isNext
+                ? 'next'
+                : isPrev || isVisibleUpcoming
+                ? 'prev'
+                : 'high';
+
+              return (
+                <div
+                  key={item.id + '_' + queueIdx}
+                  ref={isCurrent ? currentLessonRef : null}
+                  onClick={() => {
+                    const outgoing = captureOutgoingSnapshot();
+                    committedSeekRef.current = null;
+                    if (outgoing && currentVideo && currentVideo.id !== item.id) {
+                      void usePlayerStore
+                        .getState()
+                        .commitProgress(currentVideo.id, outgoing.position, outgoing.duration, {
+                          allowZero: outgoing.allowZero,
+                          profileId: currentVideo.profileId,
+                        });
+                    }
+                    playVideo(canonical, videoQueue);
+                  }}
+                  className={`p-3 rounded-2xl border flex items-center gap-3.5 transition-all cursor-pointer ${
+                    isCurrent
+                      ? 'bg-[#06281e]/[0.92] border-emerald-500/60 text-white shadow-lg ring-1 ring-emerald-500/40'
+                      : isCompleted
+                      ? 'bg-[#18181b]/[0.82] border-white/10 text-zinc-300 hover:bg-[#222226]/[0.94]'
+                      : isNext
+                      ? 'bg-[#1f1f23]/[0.95] border-white/20 text-white hover:bg-[#27272c]'
+                      : 'bg-[#18181b]/[0.90] border-white/10 text-zinc-200 hover:text-white hover:bg-[#222226]'
+                  }`}
+                >
+                  <div className="w-[72px] h-12 rounded-xl overflow-hidden shrink-0 relative bg-zinc-950 border border-white/10 shadow-inner">
+                    <QueueRowArtwork item={mergedItem} title={rowTitle} priority={artPriority} />
+                    {isStarted && (
+                      <div className="absolute bottom-0 left-0 right-0 h-1 bg-zinc-900">
+                        <div className="bg-amber-400 h-full" style={{ width: `${progressPct}%` }} />
+                      </div>
+                    )}
+                    {isCompleted && (
+                      <div className="absolute inset-0 bg-black/50 flex items-center justify-center backdrop-blur-[1px]">
+                        <Check className="w-5 h-5 text-emerald-400 font-black stroke-[3]" />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {isCurrent && (
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 flex items-center gap-1.5 shadow-sm">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" /> PLAYING
+                        </span>
+                      )}
+                      {isCompleted && !isCurrent && (
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1 shadow-sm">
+                          <Check className="w-3 h-3 stroke-[3]" /> COMPLETED
+                        </span>
+                      )}
+                      {isStarted && !isCurrent && (
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-amber-500/25 text-amber-300 border border-amber-500/40 shadow-sm">
+                          {progressPct}% IN PROGRESS
+                        </span>
+                      )}
+                      {isNext && !isCompleted && !isCurrent && !isStarted && (
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-red-600/25 text-red-300 border border-red-500/40 shadow-sm">
+                          ▲ UP NEXT
+                        </span>
+                      )}
+                    </div>
+
+                    <p className={`text-xs font-bold truncate ${isCurrent ? 'text-emerald-300 font-extrabold text-sm' : isCompleted ? 'text-zinc-400 line-through' : 'text-zinc-100'}`}>
+                      {rowTitle}
+                    </p>
+
+                    <div className="flex items-center gap-1.5 text-[10px] text-zinc-300 font-semibold font-mono truncate">
+                      <span className={tvEpisode ? 'text-blue-400 font-bold whitespace-nowrap' : 'truncate'}>
+                        {subtitle}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            };
 
             return (
-              <div className="absolute top-20 right-6 bottom-28 w-96 bg-zinc-950/90 border border-white/15 rounded-3xl shadow-[0_25px_60px_rgba(0,0,0,0.9)] z-30 flex flex-col backdrop-blur-2xl overflow-hidden animate-fade-in select-none">
+              <div className="absolute top-20 right-6 bottom-28 w-96 bg-[#09090b]/[0.96] border border-white/15 rounded-3xl shadow-[0_25px_60px_rgba(0,0,0,0.92)] z-30 flex flex-col backdrop-blur-2xl overflow-hidden animate-fade-in select-none">
                 {/* Header */}
-                <div className="p-5 border-b border-white/10 flex flex-col gap-2.5 bg-zinc-900/40 backdrop-blur-md">
+                <div className="p-5 border-b border-white/10 flex flex-col gap-2.5 bg-[#121215]/[0.96] backdrop-blur-md">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2.5">
                       <List className="w-4 h-4 text-emerald-400" />
@@ -1359,107 +2044,78 @@ export default function Player() {
 
                 {/* Queue Items */}
                 <div className="flex-1 overflow-y-auto p-4 space-y-2.5 scrollbar-thin">
-                  {videoQueue.map((item, idx) => {
-                    const isCurrent = idx === currentQueueIndex;
-                    const isNext = idx === currentQueueIndex + 1;
-                    const parsed = parseFileName(item.title || item.fileName);
-                    const tvEpisode = parseTVShowEpisode(item.fileName, item.title, item);
-
-                    const savedPos = item.watchHistory?.lastPosition || 0;
-                    const totalDur = item.watchHistory?.duration || item.duration || 0;
-                    const progressPct = totalDur > 0 ? Math.min(100, Math.round((savedPos / totalDur) * 100)) : 0;
-                    const isCompleted = Boolean(item.watchHistory?.completed) || (totalDur > 0 && savedPos / totalDur >= 0.9);
-                    const isStarted = !isCompleted && progressPct > 0;
-
-                    return (
-                      <div
-                        key={item.id + '_' + idx}
-                        ref={isCurrent ? currentLessonRef : null}
-                        onClick={() => {
-                          persistCurrentProgress(currentTime, duration);
-                          playVideo(item, videoQueue);
-                        }}
-                        className={`p-3 rounded-2xl border flex items-center gap-3.5 transition-all cursor-pointer ${
-                          isCurrent
-                            ? 'bg-emerald-600/20 border-emerald-500/60 text-white shadow-lg ring-1 ring-emerald-500/40 backdrop-blur-md'
-                            : isCompleted
-                            ? 'bg-zinc-900/30 border-white/5 text-zinc-400 hover:bg-zinc-900/60'
-                            : isNext
-                            ? 'bg-zinc-900/80 border-white/15 text-white hover:bg-zinc-800/90'
-                            : 'bg-zinc-900/40 border-white/10 text-zinc-300 hover:text-white hover:bg-zinc-850'
-                        }`}
-                      >
-                        <div className="w-18 h-12 rounded-xl overflow-hidden shrink-0 relative bg-zinc-950 border border-white/10 shadow-inner">
-                          <MediaArtwork
-                            src={item.posterPath || (item as any).thumbnail}
-                            title={parsed.title}
-                            type={item.type || item.mediaType}
-                            className="w-full h-full object-cover"
-                            aspectRatio="fill"
-                            showBadges={false}
-                          />
-                          {isStarted && (
-                            <div className="absolute bottom-0 left-0 right-0 h-1 bg-zinc-900">
-                              <div className="bg-amber-400 h-full" style={{ width: `${progressPct}%` }} />
-                            </div>
-                          )}
-                          {isCompleted && (
-                            <div className="absolute inset-0 bg-black/50 flex items-center justify-center backdrop-blur-[1px]">
-                              <Check className="w-5 h-5 text-emerald-400 font-black stroke-[3]" />
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="flex-1 min-w-0 space-y-1">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {isCurrent && (
-                              <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 flex items-center gap-1.5 shadow-sm">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" /> PLAYING
-                              </span>
-                            )}
-                            {isCompleted && !isCurrent && (
-                              <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1 shadow-sm">
-                                <Check className="w-3 h-3 stroke-[3]" /> COMPLETED
-                              </span>
-                            )}
-                            {isStarted && !isCurrent && (
-                              <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-amber-500/25 text-amber-300 border border-amber-500/40 shadow-sm">
-                                {progressPct}% IN PROGRESS
-                              </span>
-                            )}
-                            {isNext && !isCompleted && !isCurrent && !isStarted && (
-                              <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-red-600/25 text-red-300 border border-red-500/40 shadow-sm">
-                                ▲ UP NEXT
-                              </span>
-                            )}
+                  {isSeriesQueue ? (
+                    <>
+                      {prevVideo && (
+                        <div className="space-y-2 pb-3 mb-2 border-b border-white/10">
+                          <div className="px-1 text-[10px] font-black tracking-wider uppercase text-zinc-400">
+                            Previous Episode
                           </div>
-
-                          <p className={`text-xs font-bold truncate ${isCurrent ? 'text-emerald-300 font-extrabold text-sm' : isCompleted ? 'text-zinc-400 line-through' : 'text-zinc-100'}`}>
-                            {parsed.title}
-                          </p>
-
-                          <div className="flex items-center gap-1.5 text-[10px] text-zinc-400 font-semibold font-mono truncate">
-                            {tvEpisode && (
-                              <span className="text-blue-400 font-bold bg-blue-500/15 px-1.5 py-0.5 rounded border border-blue-500/30">
-                                S{tvEpisode.season.toString().padStart(2, '0')} E{tvEpisode.episode.toString().padStart(2, '0')}
-                              </span>
-                            )}
-                            {item.duration ? <span>{formatDuration(item.duration)}</span> : null}
-                          </div>
+                          {renderQueueRow(prevVideo, currentQueueIndex - 1, false, false)}
                         </div>
+                      )}
+
+                      <div className="px-1 text-[10px] font-black tracking-wider uppercase text-zinc-400">
+                        Currently Playing
                       </div>
-                    );
-                  })}
+                      {renderQueueRow(currentVideo, currentQueueIndex, true, false)}
 
-                  {/* Recommendations: Render ONLY when course is completed or standalone video */}
-                  {(isLastLesson || videoQueue.length <= 1) && recommendations.length > 0 && (
+                      <div className="pt-3 border-t border-zinc-800/80 space-y-2.5 mt-3">
+                        <div className="px-1 text-[10px] font-black tracking-wider uppercase text-emerald-400 flex items-center gap-1">
+                          <Sparkles className="w-3 h-3" />
+                          <span>{upcomingHeading}</span>
+                        </div>
+                        {upcomingItems.length === 0 ? (
+                          <div className="p-4 rounded-2xl border border-white/10 bg-zinc-900/40 text-center text-xs font-semibold text-zinc-400">
+                            No more episodes available
+                          </div>
+                        ) : (
+                          upcomingItems.map((item, offset) => {
+                            const queueIdx = currentQueueIndex + 1 + offset;
+                            const prevItem = videoQueue[queueIdx - 1];
+                            const prevEp = prevItem ? seriesMeta?.parsedById.get(prevItem.id) : null;
+                            const currEp = seriesMeta?.parsedById.get(item.id);
+                            const seasonChanged = Boolean(prevEp && currEp && prevEp.season !== currEp.season);
+                            const gap = seriesMeta?.gapsByItemId[item.id];
+
+                            return (
+                              <div key={item.id + '_' + queueIdx} className="space-y-2">
+                                {seasonChanged && currEp && (
+                                  <div className="px-2 pt-2 pb-1 text-[10px] font-black uppercase tracking-wider text-zinc-400 border-t border-white/10">
+                                    Season {currEp.season}
+                                  </div>
+                                )}
+                                {gap && gap.length > 0 && (
+                                  <div className="px-2.5 py-1 rounded-xl bg-amber-500/10 border border-amber-500/20 text-[10px] font-semibold text-amber-300">
+                                    {gap.length === 1
+                                      ? `Episode ${gap[0]} missing in library`
+                                      : `Episodes ${gap[0]}–${gap[gap.length - 1]} missing in library`}
+                                  </div>
+                                )}
+                                {renderQueueRow(item, queueIdx, false, offset === 0)}
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    videoQueue.map((item, idx) =>
+                      renderQueueRow(item, idx, idx === currentQueueIndex, idx === currentQueueIndex + 1)
+                    )
+                  )}
+
+                  {/* Recommendations: Non-TV media only when queue finishes or standalone video */}
+                  {!isSeriesQueue && (isLastLesson || videoQueue.length <= 1) && recommendations.length > 0 && (
                     <div className="pt-4 border-t border-zinc-800/80 space-y-2 mt-4 animate-fade-in">
                       <div className="px-1 text-[10px] font-black tracking-wider uppercase text-emerald-400 flex items-center gap-1">
                         <Sparkles className="w-3 h-3" />
-                        <span>{getRecommendationSectionTitle(currentVideo, activeProfileId, isLastLesson)}</span>
+                        <span>{upcomingHeading}</span>
                       </div>
-                      {recommendations.map((rec: any) => {
-                        const parsed = parseFileName(rec.title || rec.fileName);
+                      {recommendations.map((rec) => {
+                        const recTv = !isStudy ? parseTVShowEpisode(rec.fileName, rec.title, rec) : null;
+                        const recTitle = formatQueueTitle(rec, recTv);
+                        const recSubtitle = formatQueueItemSubtitle(rec, isStudy, recTv);
                         return (
                           <div
                             key={'rec_' + rec.id}
@@ -1470,21 +2126,14 @@ export default function Player() {
                             className="p-2 rounded-xl border border-zinc-800/40 bg-zinc-950/60 hover:bg-zinc-900 text-zinc-400 hover:text-white flex items-center gap-3 transition-all cursor-pointer group"
                           >
                             <div className="w-12 h-9 rounded-lg overflow-hidden shrink-0 relative bg-zinc-900 border border-zinc-800">
-                              <MediaArtwork
-                                src={rec.posterPath || (rec as any).thumbnail}
-                                title={parsed.title}
-                                type={rec.type || rec.mediaType}
-                                className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                                aspectRatio="fill"
-                                showBadges={false}
-                              />
+                              <QueueRowArtwork item={rec} title={recTitle} />
                             </div>
                             <div className="flex-1 min-w-0">
                               <p className="text-xs font-bold text-zinc-200 group-hover:text-emerald-400 truncate">
-                                {parsed.title}
+                                {recTitle}
                               </p>
                               <div className="text-[10px] text-zinc-500 font-semibold truncate">
-                                {rec.duration ? formatDuration(rec.duration) : 'Course Video'}
+                                {recSubtitle}
                               </div>
                             </div>
                           </div>
@@ -1577,14 +2226,14 @@ export default function Player() {
                     <div className="space-y-2">
                       <h5 className="text-[10px] font-extrabold uppercase tracking-wider text-zinc-500">Lesson Notes ({notes.length})</h5>
                       {notes.length === 0 ? (
-                        <div className="text-center py-6 text-zinc-600 text-xs font-semibold">No study notes recorded yet. Press 'N' while learning.</div>
+                        <div className="text-center py-6 text-zinc-600 text-xs font-semibold">No study notes recorded yet. Press &apos;N&apos; while learning.</div>
                       ) : (
                         notes.map((n) => (
                           <div key={n.id} className="p-3 bg-zinc-900/60 border border-zinc-800 rounded-xl space-y-1.5 group">
                             <div className="flex items-center justify-between text-[10px] font-bold">
                               <button
                                 onClick={() => {
-                                  if (videoRef.current) videoRef.current.currentTime = n.timestamp;
+                                  seekTo(n.timestamp);
                                 }}
                                 className="text-emerald-400 hover:underline font-mono bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/20"
                               >
@@ -1619,7 +2268,7 @@ export default function Player() {
                         />
                         <select
                           value={newBookmarkCategory}
-                          onChange={(e: any) => setNewBookmarkCategory(e.target.value)}
+                          onChange={(e) => setNewBookmarkCategory(e.target.value as typeof newBookmarkCategory)}
                           className="bg-zinc-900 border border-zinc-800 text-xs text-zinc-300 rounded-xl px-2 focus:outline-none font-bold"
                         >
                           <option value="Important">Important</option>
@@ -1644,14 +2293,14 @@ export default function Player() {
                     <div className="space-y-2">
                       <h5 className="text-[10px] font-extrabold uppercase tracking-wider text-zinc-500">Bookmarks ({bookmarks.length})</h5>
                       {bookmarks.length === 0 ? (
-                        <div className="text-center py-6 text-zinc-600 text-xs font-semibold">No bookmarks created yet. Press 'B' to mark moments.</div>
+                        <div className="text-center py-6 text-zinc-600 text-xs font-semibold">No bookmarks created yet. Press &apos;B&apos; to mark moments.</div>
                       ) : (
                         bookmarks.map((bm) => (
                           <div key={bm.id} className="p-3 bg-zinc-900/60 border border-zinc-800 rounded-xl flex items-center justify-between gap-3">
                             <div className="flex items-center gap-2 overflow-hidden">
                               <button
                                 onClick={() => {
-                                  if (videoRef.current) videoRef.current.currentTime = bm.timestamp;
+                                  seekTo(bm.timestamp);
                                 }}
                                 className="text-emerald-400 font-mono text-xs font-bold bg-emerald-500/10 px-2 py-1 rounded-lg border border-emerald-500/20 shrink-0 hover:underline"
                               >
@@ -1771,10 +2420,13 @@ export default function Player() {
             >
               <ArrowLeft className="w-6 h-6 group-hover:-translate-x-1 transition-transform" />
               <div className="flex flex-col items-start text-left">
-                <span className="font-extrabold font-outfit text-lg text-white drop-shadow-md">{parseFileName(currentVideo.title || currentVideo.fileName).title}</span>
+                <span className="font-extrabold font-outfit text-lg text-white drop-shadow-md">
+                  {formatQueueTitle(currentVideo, currentTvInfo)}
+                </span>
                 {nextVideo && (
                   <span className="text-[11px] text-zinc-300 font-semibold uppercase tracking-wider font-mono">
-                    {profileConfig.branding.type === 'education' ? 'Next Lesson:' : 'Up next:'} {parseFileName(nextVideo.title || nextVideo.fileName).title}
+                    {profileConfig.branding.type === 'education' ? 'Next Lesson:' : 'Up next:'}{' '}
+                    {formatQueueTitle(nextVideo, nextTvInfo)}
                   </span>
                 )}
               </div>
@@ -1914,8 +2566,21 @@ export default function Player() {
               </button>
               
               {/* Codec Badge */}
-              <div className="bg-zinc-900/80 border border-white/15 px-4 py-2 rounded-full text-xs font-mono font-extrabold text-zinc-200 shadow-inner backdrop-blur-md tracking-wider">
-                {currentVideo.codec ? currentVideo.codec.toUpperCase() : 'MP4'} • {currentVideo.resolution || '1080p'}
+              <div className="bg-zinc-900/80 border border-white/15 px-4 py-2 rounded-full text-xs font-mono font-extrabold text-zinc-200 shadow-inner backdrop-blur-md tracking-wider flex items-center gap-2">
+                <span>{currentVideo.codec ? currentVideo.codec.toUpperCase() : 'MP4'} • {currentVideo.resolution || '1080p'}</span>
+                {compatState.loading && compatState.active && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-500/40">
+                    Preparing compatible audio…
+                  </span>
+                )}
+                {!compatState.loading && compatState.active && compatState.mode && (
+                  <span
+                    className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 uppercase"
+                    title={compatState.reason}
+                  >
+                    Compat · {compatState.audioTranscodeOnly ? 'audio' : compatState.mode}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -1971,6 +2636,10 @@ export default function Player() {
                   max={duration || 100}
                   value={currentTime}
                   onChange={handleSeek}
+                  onMouseUp={flushPendingSeekCommit}
+                  onTouchEnd={flushPendingSeekCommit}
+                  onPointerUp={flushPendingSeekCommit}
+                  onKeyUp={flushPendingSeekCommit}
                   className="w-full accent-red-600 bg-zinc-800 h-1.5 rounded-lg cursor-pointer hover:h-2 transition-all relative z-10"
                 />
               </div>
@@ -1986,7 +2655,7 @@ export default function Player() {
                 
                 {/* Stop Video button */}
                 <button 
-                  onClick={stopVideo} 
+                  onClick={handleClosePlayer} 
                   className="text-zinc-400 hover:text-white transition-colors"
                   title="Stop playback"
                 >
@@ -1996,8 +2665,8 @@ export default function Player() {
                 {/* Previous Video (SkipBack) */}
                 <button
                   onClick={handlePreviousVideo}
-                  disabled={currentQueueIndex <= 0}
-                  className={`transition-colors ${currentQueueIndex <= 0 ? 'text-zinc-700 cursor-not-allowed' : 'text-zinc-300 hover:text-white active:scale-90'}`}
+                  disabled={!prevVideo}
+                  className={`transition-colors ${!prevVideo ? 'text-zinc-700 cursor-not-allowed' : 'text-zinc-300 hover:text-white active:scale-90'}`}
                   title="Previous Video (Shift + ←)"
                 >
                   <SkipBack className="w-5 h-5 fill-current" />
@@ -2021,8 +2690,8 @@ export default function Player() {
                 {/* Next Video (SkipForward) */}
                 <button
                   onClick={handleNextVideo}
-                  disabled={currentQueueIndex >= videoQueue.length - 1 && repeat !== 'all'}
-                  className={`transition-colors ${currentQueueIndex >= videoQueue.length - 1 && repeat !== 'all' ? 'text-zinc-700 cursor-not-allowed' : 'text-zinc-300 hover:text-white active:scale-90'}`}
+                  disabled={!nextVideo}
+                  className={`transition-colors ${!nextVideo ? 'text-zinc-700 cursor-not-allowed' : 'text-zinc-300 hover:text-white active:scale-90'}`}
                   title="Next Video (Shift + →)"
                 >
                   <SkipForward className="w-5 h-5 fill-current" />
@@ -2161,7 +2830,6 @@ export default function Player() {
           </div>
         </>
       )}
-
     </div>
   );
 }

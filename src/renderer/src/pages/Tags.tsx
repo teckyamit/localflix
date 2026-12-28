@@ -1,3 +1,4 @@
+import { formatByteSize } from '../../../shared/format';
 import { useState, useEffect, useMemo } from 'react';
 import {
   Tag as TagIcon,
@@ -20,7 +21,7 @@ import {
   Star,
   SlidersHorizontal
 } from 'lucide-react';
-import { useMediaStore } from '../stores/useMediaStore';
+import { useMediaStore, type MediaItem, type LibraryTag } from '../stores/useMediaStore';
 import { useToastStore } from '../stores/useToastStore';
 import { usePlayerStore } from '../stores/usePlayerStore';
 import { parseFileName } from '../utils/mediaUtils';
@@ -121,13 +122,13 @@ export default function Tags() {
   const [isManageOpen, setIsManageOpen] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
-  const [contextMenuTag, setContextMenuTag] = useState<any | null>(null);
+  const [contextMenuTag, setContextMenuTag] = useState<LibraryTag | null>(null);
   
-  const [mediaContextMenuVideo, setMediaContextMenuVideo] = useState<any | null>(null);
+  const [mediaContextMenuVideo, setMediaContextMenuVideo] = useState<MediaItem | null>(null);
   const [mediaContextMenuPosition, setMediaContextMenuPosition] = useState<{ x: number; y: number } | null>(null);
 
   // Detail Inspector Modal state
-  const [inspectVideo, setInspectVideo] = useState<any | null>(null);
+  const [inspectVideo, setInspectVideo] = useState<MediaItem | null>(null);
 
   // Sub-modals for Category Actions
   const [isRenameOpen, setIsRenameOpen] = useState(false);
@@ -175,7 +176,7 @@ export default function Tags() {
     await createTag(tagName);
     
     // Set selected color theme for newly created tag
-    const updatedTags = await useMediaStore.getState().tags;
+    const updatedTags = useMediaStore.getState().tags;
     const createdTagObj = updatedTags.find(t => t.name.toLowerCase() === tagName.toLowerCase());
     if (createdTagObj) {
       setCustomTagColor(createdTagObj.id, newTagColorId);
@@ -201,7 +202,7 @@ export default function Tags() {
 
     try {
       await createTag(newName);
-      const videoIds = contextMenuTag.videos?.map((vt: any) => vt.videoId) || [];
+      const videoIds = contextMenuTag.videos?.map((vt) => vt.videoId) || [];
       if (videoIds.length > 0) {
         await bulkTag(videoIds, [newName]);
       }
@@ -209,7 +210,7 @@ export default function Tags() {
 
       const colorId = (typeof localStorage !== 'undefined') ? JSON.parse(localStorage.getItem('tag-colors') || '{}')[contextMenuTag.id] : null;
       if (colorId) {
-        const updatedTags = await useMediaStore.getState().tags;
+        const updatedTags = useMediaStore.getState().tags;
         const newTagObj = updatedTags.find(t => t.name.toLowerCase() === newName.toLowerCase());
         if (newTagObj) {
           const parsed = JSON.parse(localStorage.getItem('tag-colors') || '{}');
@@ -237,7 +238,7 @@ export default function Tags() {
     if (!targetTag) return;
 
     const sourceTagName = contextMenuTag.name;
-    const videoIds = contextMenuTag.videos?.map((vt: any) => vt.videoId) || [];
+    const videoIds = contextMenuTag.videos?.map((vt) => vt.videoId) || [];
 
     try {
       if (videoIds.length > 0) {
@@ -365,7 +366,7 @@ export default function Tags() {
     return { totalTags, totalTaggedItems, unusedTags, mostUsed };
   }, [tags, mediaItems]);
 
-  const handleMediaContextMenu = (e: React.MouseEvent, video: any) => {
+  const handleMediaContextMenu = (e: React.MouseEvent, video: MediaItem) => {
     e.preventDefault();
     setMediaContextMenuVideo(video);
     setMediaContextMenuPosition({ x: e.clientX, y: e.clientY });
@@ -522,7 +523,7 @@ export default function Tags() {
               return (
                 <button
                   key={pill.id}
-                  onClick={() => setActivePillFilter(pill.id as any)}
+                  onClick={() => setActivePillFilter(pill.id as typeof activePillFilter)}
                   className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all whitespace-nowrap border ${
                     active
                       ? 'bg-accent text-white border-transparent shadow-md'
@@ -1068,7 +1069,7 @@ export default function Tags() {
             </h2>
             <div className="space-y-2 text-xs text-zinc-400 font-mono bg-zinc-950 p-4 rounded-xl border border-zinc-850 truncate">
               <div><span className="text-zinc-600 font-bold uppercase block text-[9px]">File Path</span> {inspectVideo.filePath}</div>
-              <div><span className="text-zinc-600 font-bold uppercase block text-[9px]">File Size</span> {(inspectVideo.fileSize / (1024 * 1024 * 1024)).toFixed(2)} GB</div>
+              <div><span className="text-zinc-600 font-bold uppercase block text-[9px]">File Size</span> {formatByteSize(inspectVideo.fileSize)}</div>
             </div>
             <div className="flex justify-end gap-2 text-xs font-bold pt-2">
               <button

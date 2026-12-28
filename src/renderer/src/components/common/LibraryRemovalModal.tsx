@@ -25,11 +25,11 @@ interface LibraryRemovalModalProps {
   onCloseModal: () => void;
 }
 
-export const LibraryRemovalModal: React.FC<LibraryRemovalModalProps> = ({
+export const LibraryRemovalModal = ({
   removalInfo,
   onCancelScanAndRemove,
   onCloseModal,
-}) => {
+}: LibraryRemovalModalProps) => {
   if (!removalInfo || removalInfo.stage === 'IDLE' || removalInfo.stage === 'COMPLETED') {
     return null;
   }

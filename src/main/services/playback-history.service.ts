@@ -1,3 +1,4 @@
+import { completion } from '../workspace';
 import { prisma } from '../db';
 
 export interface ProgressPayload {
@@ -11,102 +12,54 @@ export class PlaybackHistoryService {
   async saveProgress(profileId: string, videoId: string, currentTime: number, duration: number) {
     if (!profileId || !videoId) return null;
 
-    const safeDuration = Math.max(0, duration);
-    const safeCurrentTime = Math.max(0, currentTime);
-    const now = new Date();
-
-    const existing = await prisma.watchHistory.findUnique({
-      where: {
-        profileId_videoId: { profileId, videoId }
-      }
+    if (![currentTime, duration].every(Number.isFinite)) return null;
+    const videoRow = await prisma.video.findFirst({
+      where: { id: videoId, profileId },
+      select: { id: true, duration: true },
     });
-
-    if (existing) {
-      const prevDuration = typeof existing.duration === 'number' ? existing.duration : 0;
-      const effectiveDuration = safeDuration > 0 ? safeDuration : prevDuration;
-      const watchPercentage = effectiveDuration > 0 ? Math.min(100, Math.max(0, (safeCurrentTime / effectiveDuration) * 100)) : 0;
-      const remainingSeconds = effectiveDuration > 0 ? effectiveDuration - safeCurrentTime : 999999;
-      const completed = effectiveDuration > 0 && (watchPercentage >= 95 || remainingSeconds <= 60);
-      const prevCompletedAt = existing.completedAt || null;
-
-      return prisma.watchHistory.update({
-        where: {
-          profileId_videoId: { profileId, videoId }
-        },
-        data: {
-          lastPosition: safeCurrentTime,
-          duration: effectiveDuration,
-          watchPercentage,
-          completed,
-          lastWatched: now,
-          completedAt: completed ? (prevCompletedAt || now) : null
-        }
-      });
-    } else {
-      const watchPercentage = safeDuration > 0 ? Math.min(100, Math.max(0, (safeCurrentTime / safeDuration) * 100)) : 0;
-      const remainingSeconds = safeDuration > 0 ? safeDuration - safeCurrentTime : 999999;
-      const completed = safeDuration > 0 && (watchPercentage >= 95 || remainingSeconds <= 60);
-
-      return prisma.watchHistory.create({
-        data: {
-          profileId,
-          videoId,
-          lastPosition: safeCurrentTime,
-          duration: safeDuration,
-          watchPercentage,
-          completed,
-          lastWatched: now,
-          playCount: 1,
-          startedAt: now,
-          completedAt: completed ? now : null
-        }
-      });
+    if (!videoRow) return null;
+    const where = { profileId_videoId: { profileId, videoId } };
+    const previous = await prisma.watchHistory.findUnique({ where });
+    const length =
+      duration > 0 ? duration : previous?.duration || videoRow.duration || 0;
+    const lastPosition = length > 0 ? Math.min(length, Math.max(0, currentTime)) : Math.max(0, currentTime);
+    const watchPercentage = length > 0 ? Math.min(100, Math.max(0, (lastPosition * 100) / length)) : 0;
+    const completed = completion(profileId, videoId, length, Boolean(previous?.completed));
+    const data = {
+      lastPosition,
+      duration: length,
+      watchPercentage,
+      completed,
+      lastWatched: new Date(),
+      completedAt: completed ? previous?.completedAt || new Date() : null,
+    };
+    // Recover missing Video.duration once we have a valid positive duration without overwriting existing valid durations
+    if ((!videoRow.duration || videoRow.duration <= 0) && length > 0) {
+      await prisma.video.update({ where: { id: videoId }, data: { duration: length } }).catch(() => {});
     }
+    return prisma.watchHistory.upsert({
+      where,
+      create: { profileId, videoId, playCount: currentTime > 0 ? 1 : 0, ...data },
+      update: data,
+    });
   }
 
-  async recordStart(profileId: string, videoId: string, duration: number = 0) {
-    if (!profileId || !videoId) return null;
-    const now = new Date();
-
-    const existing = await prisma.watchHistory.findUnique({
-      where: {
-        profileId_videoId: { profileId, videoId }
-      }
+  async recordStart(profileId: string, videoId: string, duration = 0) {
+    if (!(await prisma.video.findFirst({ where: { id: videoId, profileId } }))) return null;
+    return prisma.watchHistory.upsert({
+      where: { profileId_videoId: { profileId, videoId } },
+      create: { profileId, videoId, duration },
+      update: { playCount: { increment: 1 }, lastWatched: new Date() },
     });
-
-    if (existing) {
-      return prisma.watchHistory.update({
-        where: {
-          profileId_videoId: { profileId, videoId }
-        },
-        data: {
-          playCount: existing.playCount + 1,
-          lastWatched: now
-        }
-      });
-    } else {
-      return prisma.watchHistory.create({
-        data: {
-          profileId,
-          videoId,
-          lastPosition: 0,
-          duration,
-          watchPercentage: 0,
-          completed: false,
-          lastWatched: now,
-          playCount: 1,
-          startedAt: now
-        }
-      });
-    }
   }
 
   async getProgress(profileId: string, videoId: string) {
     if (!profileId || !videoId) return null;
+    if(!await prisma.video.findFirst({where:{id:videoId,profileId}}))return null;
     return prisma.watchHistory.findUnique({
       where: {
-        profileId_videoId: { profileId, videoId }
-      }
+        profileId_videoId: { profileId, videoId },
+      },
     });
   }
 
@@ -114,9 +67,9 @@ export class PlaybackHistoryService {
     if (!profileId) return [];
 
     return prisma.watchHistory.findMany({
-      where: { profileId },
+      where: { profileId, video:{profileId} },
       orderBy: { lastWatched: 'desc' },
-      include: { video: true }
+      include: { video: true },
     });
   }
 }

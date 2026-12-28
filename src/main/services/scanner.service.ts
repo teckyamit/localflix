@@ -1,3 +1,4 @@
+import type { BrowserWindow } from 'electron';
 import { ScanPipelineEngine } from './pipeline/scan-pipeline-engine';
 
 export interface ScanResult {
@@ -18,6 +19,7 @@ export async function scanFolderRecursive(
 ): Promise<ScanResult> {
   const engine = ScanPipelineEngine.getInstance();
   const res = await engine.startScan(profileId, folderPath);
+  if (res.success === false) throw new Error(res.error);
   if (onProgress && res.count > 0) {
     onProgress(res.count, res.count, folderPath);
   }
@@ -29,7 +31,7 @@ export async function scanFolderRecursive(
 }
 
 export class ScannerService {
-  static broadcastProgress(mainWindow: any, current: number, total: number, file?: string): void {
+  static broadcastProgress(mainWindow: BrowserWindow | null, current: number, total: number, file?: string): void {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send('media:scan-progress', { current, total, file });
     }

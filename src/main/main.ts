@@ -1,20 +1,24 @@
-import { app, BrowserWindow, dialog, ipcMain, protocol, net, Tray, Menu } from 'electron';
+import {studyPlaylists} from './services/study-source';
+import { app, BrowserWindow, dialog, protocol, net, Tray, Menu, session, shell, Notification, screen } from 'electron';
+import { prisma, initializeAndVerifyDatabaseSchema } from './db';
+import { describeProfile, workspaceHandlers } from './workspace';
+import { PlaybackHistoryService } from './services/playback-history.service';
+import { drainProgress, handle, setIpcOwner } from './ipc';
+import { SettingsController } from './controllers/settings.controller';
+import { ScanPipelineEngine } from './services/pipeline/scan-pipeline-engine';
+import { stopMediaTools } from './native-tools';
 import * as path from 'path';
 import * as fs from 'fs';
 import { pathToFileURL } from 'url';
 import { IPC_CHANNELS } from '../shared/ipc-channels';
-import { prisma, initializeAndVerifyDatabaseSchema } from './db';
-import { scanFolderRecursive } from './services/scanner.service';
 import { startExpressServer, stopExpressServer } from './server';
-import { PlaybackHistoryService } from './services/playback-history.service';
+import { compatStreamService } from './services/compat-stream.service';
 import { StatisticsService } from './services/statistics.service';
 import { ThumbnailService } from './services/thumbnail.service';
 import { ProfileRepository } from './repositories/profile.repository';
-import { VideoRepository } from './repositories/video.repository';
-import { PlaylistRepository } from './repositories/playlist.repository';
-import { TagRepository } from './repositories/tag.repository';
 import { WatcherService } from './services/watcher.service';
 import { VideoController } from './controllers/video.controller';
+import { isValidMediaType, sanitizeWindowState, type WindowState } from './window-state';
 
 // Rename app brand
 app.name = 'LocalFlix';
@@ -24,15 +28,14 @@ let splashWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let thumbnailService: ThumbnailService | null = null;
 
-const playbackHistoryService = new PlaybackHistoryService();
 const statisticsService = new StatisticsService();
 const profileRepository = new ProfileRepository();
-const videoRepository = new VideoRepository();
-const playlistRepository = new PlaylistRepository();
-const tagRepository = new TagRepository();
 const watcherService = new WatcherService();
 
-let appSettings = { theme: 'dark', accentColor: '#e11d48', tooltipsEnabled: true, onboardingCompleted: false };
+const settings=new SettingsController();
+let streamBase='';
+const devUrl=app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL;
+const controller=new VideoController(watcherService);
 
 // Splash HTML self-contained template
 const splashHtmlString = `
@@ -121,7 +124,7 @@ const splashHtmlString = `
     </svg>
   </div>
   <div class="title">LocalFlix</div>
-  <div class="version">v1.0.0</div>
+  <div class="version">v${app.getVersion()}</div>
   <div class="loader">
     <div class="loader-bar"></div>
   </div>
@@ -129,36 +132,31 @@ const splashHtmlString = `
 </html>
 `;
 
-// Window state storage helpers
-interface WindowState {
-  width: number;
-  height: number;
-  x?: number;
-  y?: number;
-}
-
 function getSavedWindowState(): WindowState {
-  const defaultState = { width: 1280, height: 850 };
   try {
     const stateFile = path.join(app.getPath('userData'), 'window-state.json');
     if (fs.existsSync(stateFile)) {
-      return JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      const parsed = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      const areas = screen.getAllDisplays().map((d) => d.workArea);
+      return sanitizeWindowState(parsed, areas);
     }
   } catch (err) {
     console.warn('[Window State] Failed to load window state:', err);
   }
-  return defaultState;
+  return { width: 1280, height: 850, isMaximized: false };
 }
 
 function saveWindowState(window: BrowserWindow) {
   try {
     const stateFile = path.join(app.getPath('userData'), 'window-state.json');
-    const bounds = window.getBounds();
+    const isMaximized = window.isMaximized();
+    const bounds = isMaximized ? window.getNormalBounds() : window.getBounds();
     fs.writeFileSync(stateFile, JSON.stringify({
       width: bounds.width,
       height: bounds.height,
       x: bounds.x,
-      y: bounds.y
+      y: bounds.y,
+      isMaximized
     }, null, 2), 'utf8');
   } catch (err) {
     console.warn('[Window State] Failed to save window state:', err);
@@ -170,14 +168,7 @@ let isQuitting = false;
 // System tray manager
 function createTray() {
   try {
-    let iconPath = path.join(app.getAppPath(), 'build/icons/icon.png');
-    if (!fs.existsSync(iconPath)) {
-      iconPath = path.join(__dirname, '../build/icons/icon.png');
-    }
-    if (!fs.existsSync(iconPath)) {
-      iconPath = path.join(__dirname, 'icon.png');
-    }
-
+    const iconPath = path.join(app.getAppPath(), 'build/icon.ico');
     if (fs.existsSync(iconPath)) {
       tray = new Tray(iconPath);
       const contextMenu = Menu.buildFromTemplate([
@@ -233,7 +224,7 @@ protocol.registerSchemesAsPrivileged([
       secure: true,
       supportFetchAPI: true,
       stream: true,
-      bypassCSP: true,
+      corsEnabled: true,
     },
   },
 ]);
@@ -247,7 +238,7 @@ async function createWindow() {
     }
   }
 
-  console.info('[ELECTRON] Preload script path resolved to:', preloadPath);
+  if(!fs.existsSync(preloadPath))throw new Error('LocalFlix preload missing. Reinstall the application.');
 
   // Initialize Splash Screen Window
   splashWindow = new BrowserWindow({
@@ -261,7 +252,8 @@ async function createWindow() {
     show: false,
     webPreferences: {
       nodeIntegration: false,
-      contextIsolation: true
+      contextIsolation: true,
+      sandbox: true
     }
   });
 
@@ -281,16 +273,27 @@ async function createWindow() {
     minHeight: 700,
     frame: true,
     titleBarStyle: 'default',
+    autoHideMenuBar: true,
+    title: 'LocalFlix',
     backgroundColor: '#09090b',
     show: false,
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
       nodeIntegration: false,
-      webSecurity: false,
+      webSecurity: true,
+      sandbox:true,
+      additionalArguments:['--localflix-stream='+streamBase],
     },
   });
 
+  setIpcOwner(mainWindow);
+  controller.registerHandlers(mainWindow);
+  mainWindow.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  mainWindow.webContents.on('will-navigate',event=>event.preventDefault());
+  mainWindow.webContents.on('render-process-gone',(_event,details)=>{
+    if(!isQuitting)startupError(new Error('Renderer stopped: '+details.reason));
+  });
   mainWindow.once('ready-to-show', () => {
     // Fade transitions to mimic modern commercial apps
     setTimeout(() => {
@@ -299,6 +302,7 @@ async function createWindow() {
         splashWindow = null;
       }
       if (mainWindow) {
+        if (state.isMaximized) mainWindow.maximize();
         mainWindow.show();
         mainWindow.focus();
       }
@@ -312,14 +316,17 @@ async function createWindow() {
 
     if (isQuitting) return;
 
-    const action = (appSettings as any).closeAction || 'ask';
+    const action = settings.closeAction;
 
-    if (action === 'tray') {
+    if (action === 'tray' && tray) {
       e.preventDefault();
       mainWindow?.hide();
     } else if (action === 'ask') {
       e.preventDefault();
       mainWindow?.webContents.send('app:confirm-close');
+    } else {
+      e.preventDefault();
+      app.quit();
     }
   });
 
@@ -327,14 +334,33 @@ async function createWindow() {
     mainWindow = null;
   });
 
-  if (process.env.VITE_DEV_SERVER_URL) {
-    await mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
+  if (devUrl) {
+    await mainWindow.loadURL(devUrl);
   } else {
-    await mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
+    await mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+    if(!await mainWindow.webContents.executeJavaScript("Boolean(window.api && document.getElementById('root')?.childElementCount)")){
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      if(!await mainWindow?.webContents.executeJavaScript("Boolean(window.api && document.getElementById('root')?.childElementCount)"))throw new Error('Unable to initialize LocalFlix interface. Reinstall the application.');
+    }
   }
 }
 
-app.whenReady().then(async () => {
+function startupError(error:unknown){
+  console.error('LocalFlix startup failed',error);
+  dialog.showErrorBox('LocalFlix could not start',String(error).slice(0,500)+'\nCheck available disk space and access to the LocalFlix data folder. Keep your database and backups.');
+  app.exit(1);
+}
+const primary=app.requestSingleInstanceLock();
+if(!primary)app.quit();
+else app.on('second-instance',()=>{
+  if(mainWindow?.isMinimized())mainWindow.restore();
+  mainWindow?.show();
+  mainWindow?.focus();
+});
+
+if(primary)app.whenReady().then(async () => {
+  session.defaultSession.setPermissionRequestHandler((_contents,permission,callback)=>callback(permission==='fullscreen'||permission==='mediaKeySystem'));
+  session.defaultSession.setPermissionCheckHandler((_contents,permission)=>permission==='fullscreen');
   console.info('==================================================');
   console.info('[ELECTRON] LocalFlix started successfully');
   console.info('==================================================');
@@ -342,90 +368,82 @@ app.whenReady().then(async () => {
   // Register AppUserModelId for Windows Notifications
   app.setAppUserModelId('com.localflix.app');
 
+  // Remove default Electron dev/reload menu entries in packaged Windows builds while keeping Edit shortcuts
+  if (app.isPackaged) {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        { role: 'editMenu' },
+        { role: 'windowMenu' },
+      ])
+    );
+  }
+
   await initializeAndVerifyDatabaseSchema();
+  await studyPlaylists.reconcile().catch(error=>console.warn('Study startup sync deferred',error));
   await profileRepository.ensureDefaultProfiles();
 
-  // Thumbnail generation is optional - never block app startup
-  try {
-    thumbnailService = new ThumbnailService();
-    thumbnailService.generateAllThumbnailsInBackground();
-  } catch (err) {
-    console.warn('[ELECTRON] ThumbnailService failed to initialize. App continues without thumbnails.', err);
-    thumbnailService = null;
-  }
-
-  try {
-    await startExpressServer(4000);
-    console.info('[ELECTRON] Express streaming server started on port 4000');
-  } catch (err) {
-    console.error('[ELECTRON] Failed to start Express streaming server:', err);
-  }
-
-  // Media protocol handler for streaming local video files
-  protocol.handle('media', async (request) => {
+  await profileRepository.getActive();
+  await prisma.folder.updateMany({where:{status:'SCANNING'},data:{status:'IDLE'}});
+  await settings.registerHandlers();
+  thumbnailService=new ThumbnailService();
+  streamBase=await startExpressServer(0,devUrl?new URL(devUrl).origin:'null');
+  protocol.handle('media',async request=>{
+    const url=new URL(request.url);
+    const file=url.searchParams.get('path');
+    if(url.hostname==='icon.png')return net.fetch(pathToFileURL(path.join(app.getAppPath(),'build/icon.png')).href);
+    if(!file||url.hostname!=='artwork'||!path.isAbsolute(file))return new Response(null,{status:404});
+    const root=path.join(app.getPath('userData'),'thumbnails');
+    const screenshotRoot=path.join(app.getPath('userData'),'player_data','screenshots');
     try {
-      const parsedUrl = new URL(request.url);
-      let targetPath = parsedUrl.searchParams.get('path');
-
-      if (!targetPath) {
-        let raw = decodeURIComponent(request.url.replace(/^media:\/\/?/, ''));
-        if (raw.startsWith('/') && /^\/[a-zA-Z]:/.test(raw)) {
-          raw = raw.substring(1);
-        }
-        targetPath = raw;
-      }
-
-      targetPath = path.normalize(targetPath);
-      let exists = fs.existsSync(targetPath);
-
-      if (!exists && (targetPath.startsWith('\\') || targetPath.startsWith('/'))) {
-        targetPath = targetPath.substring(1);
-        exists = fs.existsSync(targetPath);
-      }
-
-      if (!exists) {
-        return new Response(`File Not Found: ${targetPath}`, { status: 404 });
-      }
-
-      const fileUrl = pathToFileURL(targetPath).toString();
-      return await net.fetch(fileUrl);
-    } catch (err) {
-      console.error('[ELECTRON] Error handling media protocol:', err);
-      return new Response('Internal Protocol Error', { status: 500 });
-    }
+      const real=await fs.promises.realpath(file);
+      const parent=path.resolve(path.dirname(real)).toLowerCase();
+      const allowedRoots=[root,screenshotRoot].map(d=>path.resolve(d).toLowerCase());
+      if(!allowedRoots.includes(parent)||!/^[-\w]+\.(jpg|jpeg|png|webp)$/i.test(path.basename(real)))return new Response(null,{status:403});
+      return await net.fetch(pathToFileURL(real).href);
+    } catch{return new Response(null,{status:404});}
   });
-
+  handle(IPC_CHANNELS.PING,()=> 'pong');
+  workspaceHandlers();
   // 1. Profile IPC Handlers
-  ipcMain.handle('profile:get-all', async () => {
-    return await profileRepository.getAll();
+  handle('profile:get-all', async () => {
+    return (await profileRepository.getAll()).map(p=>describeProfile(p));
   });
 
-  ipcMain.handle('profile:get-active', async () => {
-    return await profileRepository.getActive();
+  handle('profile:get-active', async () => {
+    const p=await profileRepository.getActive(); return p && describeProfile(p);
   });
 
-  ipcMain.handle('profile:create', async (_event, payload: { name: string; avatar?: string; isDefault?: boolean }) => {
-    return await profileRepository.create(payload.name, payload.avatar, payload.isDefault);
+  handle('profile:create', async (_event, payload: { name: string; kind?:'study'|'entertainment'; avatar?: string; isDefault?: boolean }) => {
+    return describeProfile(await profileRepository.create(payload.name, payload.avatar, payload.isDefault),payload.kind==='study'||payload.kind==='entertainment'?payload.kind:undefined);
   });
 
-  ipcMain.handle('profile:update', async (_event, payload: { id: string; name?: string; avatar?: string; isDefault?: boolean }) => {
+  handle('profile:update', async (_event, payload: { id: string; name?: string; avatar?: string; isDefault?: boolean }) => {
     return await profileRepository.update(payload.id, { name: payload.name, avatar: payload.avatar, isDefault: payload.isDefault });
   });
 
-  ipcMain.handle('profile:delete', async (_event, id: string) => {
+  handle('profile:delete', async (_event, id: string) => {
+    await ScanPipelineEngine.getInstance().cancelAndWait();
+    const profile=await profileRepository.getById(id);
+    if(profile)for(const folder of profile.folders)await watcherService.stopWatching(folder.path,id);
     return await profileRepository.delete(id);
   });
 
-  ipcMain.handle('profile:set-active', async (_event, id: string) => {
-    return await profileRepository.setActive(id);
+  handle('profile:set-active', async (_event, id: string) => {
+    compatStreamService.stopAll();
+    return describeProfile(await profileRepository.setActive(id));
   });
 
-  ipcMain.handle('profile:set-default', async (_event, id: string) => {
+  handle('playback:stop-compat', () => {
+    compatStreamService.stopAll();
+    return { success: true };
+  });
+
+  handle('profile:set-default', async (_event, id: string) => {
     return await profileRepository.setDefault(id);
   });
 
   // 2. Statistics & Settings IPC Handlers
-  ipcMain.handle('statistics:get', async () => {
+  handle('statistics:get', async () => {
     try {
       const activeProfile = await profileRepository.getActive();
       return await statisticsService.getStatistics(activeProfile?.id);
@@ -435,25 +453,17 @@ app.whenReady().then(async () => {
     }
   });
 
-  ipcMain.handle('settings:get', async () => {
-    const dbSettings = await prisma.settings.findUnique({ where: { id: 'global_settings' } });
-    return { ...appSettings, ...dbSettings };
-  });
-
-  ipcMain.handle('settings:update', async (_event, data: Record<string, unknown>) => {
-    appSettings = { ...appSettings, ...data };
-    await prisma.settings.upsert({
-      where: { id: 'global_settings' },
-      create: { id: 'global_settings', ...data },
-      update: data,
-    });
-    return { success: true };
-  });
-
-  ipcMain.handle('media:open-location', async (_event, filePath: string) => {
+  handle('media:open-location', async (_event, filePath: string) => {
     try {
-      const { shell } = require('electron');
-      if (fs.existsSync(filePath)) {
+      const activeProfile = await profileRepository.getActive();
+      if (!activeProfile) return false;
+      if (
+        typeof filePath === 'string' &&
+        path.isAbsolute(filePath) &&
+        ((await prisma.video.findFirst({ where: { filePath, profileId: activeProfile.id }, select: { id: true } })) ||
+          (await prisma.folder.findFirst({ where: { path: filePath, profileId: activeProfile.id }, select: { id: true } }))) &&
+        fs.existsSync(filePath)
+      ) {
         shell.showItemInFolder(filePath);
         return true;
       }
@@ -464,12 +474,19 @@ app.whenReady().then(async () => {
     }
   });
 
-  ipcMain.handle('video:update-media-type', async (_event, payload: { id: string; mediaType: string }) => {
+  handle('video:update-media-type', async (_event, payload: { id: string; mediaType: string }) => {
     try {
-      return await prisma.video.update({
-        where: { id: payload.id },
-        data: { mediaType: payload.mediaType }
+      if (!payload || typeof payload.id !== 'string' || !isValidMediaType(payload.mediaType)) {
+        throw new Error('Invalid media type update request');
+      }
+      const activeProfile = await profileRepository.getActive();
+      if (!activeProfile) throw new Error('Please select a workspace');
+      const updated = await prisma.video.updateMany({
+        where: { id: payload.id, profileId: activeProfile.id },
+        data: { mediaType: payload.mediaType, isManualType: true }
       });
+      if (updated.count === 0) throw new Error('Video not found in active workspace');
+      return await prisma.video.findFirst({ where: { id: payload.id, profileId: activeProfile.id } });
     } catch (err) {
       console.error('Failed to update video mediaType:', err);
       throw err;
@@ -477,12 +494,13 @@ app.whenReady().then(async () => {
   });
 
   // Background Playback Window & Notification IPC Handlers
-  ipcMain.handle('app:hide-to-tray', async () => {
+  handle('app:hide-to-tray', async () => {
+    if(!tray)return false;
     mainWindow?.hide();
     return true;
   });
 
-  ipcMain.handle('app:restore-window', async () => {
+  handle('app:restore-window', async () => {
     if (mainWindow) {
       mainWindow.show();
       mainWindow.focus();
@@ -490,19 +508,18 @@ app.whenReady().then(async () => {
     return true;
   });
 
-  ipcMain.handle('app:exit-app', async () => {
+  handle('app:exit-app', async () => {
     isQuitting = true;
     app.quit();
   });
 
-  ipcMain.handle('app:show-notification', async (_event, payload: { title: string; body: string; icon?: string }) => {
+  handle('app:show-notification', async (_event, payload: { title: string; body: string; icon?: string }) => {
     try {
-      const { Notification } = require('electron');
       if (Notification.isSupported()) {
         new Notification({
           title: payload.title || 'LocalFlix Media Player',
           body: payload.body || '',
-          icon: payload.icon
+          icon: path.join(app.getAppPath(),'build/icon.ico')
         }).show();
       }
       return true;
@@ -514,17 +531,57 @@ app.whenReady().then(async () => {
 
   await createWindow();
   createTray();
-  new VideoController(watcherService).registerHandlers(mainWindow);
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  void watcherService.restore().catch(error=>console.warn('Watcher startup failed',error));
+  void thumbnailService.generateAllThumbnailsInBackground();
+  app.on('activate',()=>{
+    if(BrowserWindow.getAllWindows().length===0)void createWindow().catch(startupError);
   });
-});
+}).catch(startupError);
 
-app.on('window-all-closed', () => {
-  stopExpressServer();
-  watcherService.stopAll();
-  if (process.platform !== 'darwin') {
-    app.quit();
+async function flushPlayback() {
+  const contents = mainWindow?.webContents;
+  let timeout: NodeJS.Timeout | undefined;
+  try {
+    if (!contents || contents.isDestroyed() || contents.isCrashed()) return;
+    const state = await Promise.race([
+      contents.executeJavaScript(`(() => {
+        const v = document.querySelector('video[data-localflix-player]');
+        if (!v || v.readyState < 2) return null;
+        const offset = Number(v.dataset.compatOffset || 0) || 0;
+        const effectiveTime = offset + (v.currentTime || 0);
+        if (effectiveTime <= 0) return null;
+        const compatDur = Number(v.dataset.compatDuration || 0) || 0;
+        const effectiveDur = compatDur > 0 ? compatDur : v.duration;
+        v.pause();
+        return { src: v.currentSrc, time: effectiveTime, duration: effectiveDur };
+      })()`),
+      new Promise<null>(resolve => { timeout = setTimeout(() => resolve(null), 1500); }),
+    ]);
+    await drainProgress();
+    const prefix = streamBase + '/stream/';
+    if (!state || typeof state.src !== 'string' || !state.src.startsWith(prefix)) return;
+    const id = decodeURIComponent(state.src.slice(prefix.length).split('?')[0]);
+    const profile = await profileRepository.getActive();
+    if (profile && Number.isFinite(state.time) && Number.isFinite(state.duration)) {
+      await new PlaybackHistoryService().saveProgress(profile.id, id, state.time, state.duration);
+    }
+  } finally {
+    clearTimeout(timeout);
+    await drainProgress();
   }
+}
+
+let stopping=false;
+app.on('before-quit',event=>{
+  if(!primary)return;
+  event.preventDefault();
+  if(stopping)return;
+  stopping=true;
+  isQuitting=true;
+  tray?.destroy();
+  stopMediaTools();
+  void flushPlayback().catch(error => console.warn('Final progress save failed', error))
+    .then(()=>Promise.allSettled([stopExpressServer(),watcherService.stopAll(),ScanPipelineEngine.shutdown(),ThumbnailService.close()]))
+    .then(()=>prisma.$disconnect()).catch(error=>console.warn('Shutdown failed',error)).finally(()=>app.exit(0));
 });
+app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit();});

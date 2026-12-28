@@ -1,12 +1,15 @@
+import { useAvailability } from '../hooks/useAvailability';
+import { categoryCounts as countCategories, mostWatched as rank } from '../../../shared/catalog';
+import { formatDisplayTitle } from '../../../shared/displayTitle';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
-  BarChart2, Clock, Film, Award, TrendingUp, Play, 
-  HardDrive, Hash, Calendar, ArrowUpRight, Folder, Languages
+  BarChart2, Clock, Film, Award, TrendingUp,
+  HardDrive, Hash, ArrowUpRight, Folder, Languages
 } from 'lucide-react';
 import { useMediaStore, MediaItem } from '../stores/useMediaStore';
 import { useProfileStore } from '../stores/useProfileStore';
-import { getProfileConfig } from '../config/profileConfig';
+import { useProfileConfig } from '../hooks/useProfileConfig';
 import { usePlayerStore } from '../stores/usePlayerStore';
 import { getTagStyles } from './Tags';
 import MediaArtwork from '../components/common/MediaArtwork';
@@ -14,76 +17,64 @@ import EmptyState from '../components/common/EmptyState';
 import MetricCard from '../components/common/MetricCard';
 import PageHeader from '../components/common/PageHeader';
 import { parseFileName } from '../utils/mediaUtils';
-import { learningAnalyticsService } from '../services/learningAnalyticsService';
+import { useLearningMetrics } from '../hooks/useLearningMetrics';
 
 type VideoTab = 'mostWatched' | 'largest' | 'newest' | 'oldest';
 
-export default function Statistics() {
+export default function Statistics()  {
   const navigate = useNavigate();
+  const {missing}=useAvailability();
   const activeProfile = useProfileStore((state) => state.activeProfile);
-  const [configVersion, setConfigVersion] = useState(0);
-
-  useEffect(() => {
-    const handleConfigUpdate = () => setConfigVersion((v) => v + 1);
-    window.addEventListener('profile-config-updated', handleConfigUpdate);
-    return () => window.removeEventListener('profile-config-updated', handleConfigUpdate);
-  }, []);
-
-  const profileConfig = useMemo(() => {
-    return getProfileConfig(activeProfile);
-  }, [activeProfile, configVersion]);
+  const profileConfig = useProfileConfig(activeProfile);
 
   const { mediaItems, playlists, libraryFolders, fetchLibrary, fetchPlaylists } = useMediaStore();
   const playVideo = usePlayerStore((state) => state.playVideo);
   
   const [activeTab, setActiveTab] = useState<VideoTab>('mostWatched');
-  const [dashboardAnalytics, setDashboardAnalytics] = useState<any>(null);
+  interface LibraryDashboardAnalytics {
+    databaseSizeBytes: number;
+    thumbnailCacheSizeBytes: number;
+    healthScore: number;
+    [key: string]: unknown;
+  }
+  const [dashboardAnalytics, setDashboardAnalytics] = useState<LibraryDashboardAnalytics | null>(null);
 
   useEffect(() => {
+    let live=true;
     if (window.api?.getLibraryAnalytics) {
-      window.api.getLibraryAnalytics().then((res) => setDashboardAnalytics(res));
+      window.api.getLibraryAnalytics().then((res) => {if(live)setDashboardAnalytics(res as LibraryDashboardAnalytics)});
     }
-  }, [mediaItems]);
+    return ()=>{live=false};
+  }, [mediaItems,activeProfile?.id]);
 
   useEffect(() => {
     fetchLibrary();
     fetchPlaylists();
   }, [fetchLibrary, fetchPlaylists]);
 
-  const [analyticsVersion, setAnalyticsVersion] = useState(0);
-  useEffect(() => {
-    return learningAnalyticsService.subscribe(() => {
-      setAnalyticsVersion((v) => v + 1);
-    });
-  }, []);
+  const metrics = useLearningMetrics();
 
   // Compute all metrics and chart structures
   const dashboardStats = useMemo(() => {
     // 1. Filter watched items
-    const watchedItems = mediaItems.filter((item) => Boolean(item.watchHistory && item.watchHistory.lastPosition > 0));
+    const watchedItems = mediaItems.filter((item) => Boolean(item.watchHistory));
     
     // 2. Storage used
     const totalBytes = mediaItems.reduce((acc, item) => acc + item.fileSize, 0);
     const storageGb = (totalBytes / (1024 * 1024 * 1024)).toFixed(1);
 
     // 3. Total seconds watched / active study hours
-    const isStudy = profileConfig.branding.type === 'education' || Boolean(activeProfile?.name?.toLowerCase().includes('study'));
+    const isStudy = profileConfig.branding.type === 'education';
     const totalSeconds = watchedItems.reduce((acc, item) => {
       const position = item.watchHistory?.lastPosition || 0;
       return acc + position;
     }, 0);
     const hoursWatched = isStudy
-      ? learningAnalyticsService.getLifetimeAnalytics().activeHours.toFixed(1)
+      ? metrics.lifetime().activeHours.toFixed(1)
       : (totalSeconds / 3600).toFixed(1);
 
     // 4. Completed Videos count
-    const completedItems = watchedItems.filter((item) => {
-      const pos = item.watchHistory?.lastPosition || 0;
-      const dur = item.watchHistory?.duration || item.duration || 0;
-      const pct = dur > 0 ? (pos / dur) * 100 : 0;
-      const rem = dur > 0 ? (dur - pos) : 999999;
-      return dur > 0 && (pct >= 95 || rem <= 60);
-    });
+    const completedItems = watchedItems.filter(v=>v.watchHistory?.completed);
     const completedCount = completedItems.length;
 
     // 5. Completion Rate
@@ -98,15 +89,7 @@ export default function Statistics() {
     const averageDurationMins = Math.round(avgDurationSeconds / 60);
 
     // 7. Video Lists (Top 5 categories)
-    const mostWatched = [...watchedItems]
-      .sort((a, b) => {
-        const posA = a.watchHistory?.lastPosition || 0;
-        const durA = a.watchHistory?.duration || a.duration || 1;
-        const posB = b.watchHistory?.lastPosition || 0;
-        const durB = b.watchHistory?.duration || b.duration || 1;
-        return (posB / durB) - (posA / durA);
-      })
-      .slice(0, 5);
+    const mostWatched = missing?rank(mediaItems,activeProfile?.id??'',missing,isStudy?'study':'entertainment').slice(0,5):[];
 
     const largest = [...mediaItems]
       .sort((a, b) => b.fileSize - a.fileSize)
@@ -210,22 +193,7 @@ export default function Statistics() {
     });
 
     // 14. Category Breakdown counts
-    const categoryCounts = {
-      MOVIE: 0,
-      TV_SHOW: 0,
-      MUSIC_VIDEO: 0,
-      MUSIC: 0,
-      HOME_VIDEO: 0,
-      OTHER_VIDEO: 0
-    };
-    mediaItems.forEach((item) => {
-      const type = item.mediaType || 'MOVIE';
-      if (type in categoryCounts) {
-        categoryCounts[type as keyof typeof categoryCounts]++;
-      } else {
-        categoryCounts.MOVIE++;
-      }
-    });
+    const categoryCounts=countCategories(mediaItems,isStudy?'study':'entertainment');
 
     return {
       storageGb,
@@ -245,7 +213,7 @@ export default function Statistics() {
       languageCounts,
       categoryCounts
     };
-  }, [mediaItems, playlists, analyticsVersion]);
+  }, [mediaItems, playlists, metrics, profileConfig.branding.type,missing,activeProfile?.id]);
 
   const activeVideoList = useMemo(() => {
     switch (activeTab) {
@@ -466,8 +434,8 @@ export default function Statistics() {
                         />
                       </div>
                       <div className="overflow-hidden">
-                        <span className="text-xs font-bold text-white group-hover:text-red-400 transition-colors truncate block">
-                          {video.title || video.fileName}
+                        <span className="text-xs font-bold text-white group-hover:text-red-400 transition-colors truncate block" title={video.fileName}>
+                          {formatDisplayTitle(video.title, { fileName: video.fileName, year: video.year, kind: profileConfig.branding.type === 'education' ? 'study' : 'entertainment' })}
                         </span>
                         <span className="text-[10px] text-zinc-500 font-semibold block truncate">
                           {video.resolution || 'HD'} • {Math.round((video.duration || 0) / 60)} mins
@@ -582,7 +550,7 @@ export default function Statistics() {
               const percent = Math.min(100, Math.round((count / mediaItems.length) * 100));
               const isEd = profileConfig.branding.type === 'education';
               const displayLabel = isEd
-                ? (type === 'TV_SHOW' ? 'Course Series' : type === 'MUSIC_VIDEO' ? 'Audio Lessons' : type === 'MOVIE' ? 'Full Courses' : 'Supplemental Lessons')
+                ? (type === 'COURSE'?'Lectures':type === 'TV_SHOW' ? 'Course Series' : type === 'MUSIC_VIDEO' ? 'Audio Lessons' : type === 'MOVIE' ? 'Full Courses' : 'Supplemental Lessons')
                 : (type === 'TV_SHOW' ? 'TV Shows' : type === 'MUSIC_VIDEO' ? 'Music Videos' : type === 'HOME_VIDEO' ? 'Home Videos' : type === 'OTHER_VIDEO' ? 'Other Videos' : type === 'MUSIC' ? 'Music Audio' : 'Movies');
               return (
                 <div key={type} className="space-y-1">

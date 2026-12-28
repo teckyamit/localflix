@@ -1,12 +1,70 @@
+import type { DetailedScanProgress, RemovalProgressPayload, NewBookmark, NewNote, NoteUpdate, VideoSettingsUpdate } from '../shared/media-contracts';
 import { contextBridge, ipcRenderer } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipc-channels';
 
-console.log('==================================================');
-console.log('[PRELOAD] PRELOAD STARTED');
-console.log('==================================================');
 
 try {
   contextBridge.exposeInMainWorld('api', {
+    streamUrl: (
+      id: string,
+      options?: {
+        compat?: boolean;
+        start?: number;
+        forceTranscode?: boolean;
+        audioIndex?: number;
+        allowHevc?: boolean;
+      }
+    ) => {
+      const base = process.argv.find((value) => value.startsWith('--localflix-stream='))?.slice('--localflix-stream='.length);
+      if (!base || !id) return '';
+      const url = base + '/stream/' + encodeURIComponent(id);
+      if (!options?.compat) return url;
+      const params = new URLSearchParams({ compat: '1' });
+      if (typeof options.start === 'number' && Number.isFinite(options.start) && options.start > 0) {
+        params.set('start', options.start.toFixed(3));
+      }
+      if (options.forceTranscode) params.set('forceTranscode', '1');
+      if (typeof options.audioIndex === 'number' && Number.isInteger(options.audioIndex) && options.audioIndex >= 0) {
+        params.set('audioIndex', String(options.audioIndex));
+      }
+      if (options.allowHevc) params.set('allowHevc', '1');
+      return `${url}?${params.toString()}`;
+    },
+    probePlayback: async (
+      id: string,
+      optionsOrForceTranscode?: boolean | { forceTranscode?: boolean; audioIndex?: number; allowHevc?: boolean }
+    ) => {
+      const base = process.argv.find((value) => value.startsWith('--localflix-stream='))?.slice('--localflix-stream='.length);
+      if (!base || !id) return null;
+      const opts =
+        typeof optionsOrForceTranscode === 'boolean'
+          ? { forceTranscode: optionsOrForceTranscode }
+          : optionsOrForceTranscode || {};
+      const params = new URLSearchParams();
+      if (opts.forceTranscode) params.set('forceTranscode', '1');
+      if (typeof opts.audioIndex === 'number' && Number.isInteger(opts.audioIndex) && opts.audioIndex >= 0) {
+        params.set('audioIndex', String(opts.audioIndex));
+      }
+      if (opts.allowHevc) params.set('allowHevc', '1');
+      const query = params.toString();
+      const response = await fetch(`${base}/probe/${encodeURIComponent(id)}${query ? '?' + query : ''}`);
+      if (!response.ok) return null;
+      return response.json();
+    },
+    stopCompatStream: () => ipcRenderer.invoke('playback:stop-compat'),
+    onWorkspaceChanged:(callback:(id:string)=>void)=>{
+      const listener=(_event:Electron.IpcRendererEvent,id:string)=>callback(id)
+      ipcRenderer.on('workspace:changed',listener)
+      return ()=>{ipcRenderer.removeListener('workspace:changed',listener)}
+    },
+    localArt:(id:string,role:string)=>ipcRenderer.invoke('workspace:art',id,role),
+    availability: (...args:unknown[])=>ipcRenderer.invoke('workspace:files',...args),
+    documents: (...args:unknown[])=>ipcRenderer.invoke('workspace:documents',...args),
+    studyDays: (...args:unknown[])=>ipcRenderer.invoke('workspace:days',...args),
+    recordStart: (id:string,duration:number)=>ipcRenderer.invoke('workspace:started',id,duration),
+    recordTime: (...args:unknown[])=>ipcRenderer.invoke('workspace:time',...args),
+    markLecture: (...args:unknown[])=>ipcRenderer.invoke('workspace:mark',...args),
+    editBookmark: (...args:unknown[])=>ipcRenderer.invoke('player:edit-bookmark',...args),
     ping: () => ipcRenderer.invoke(IPC_CHANNELS.PING),
     selectFolder: () => ipcRenderer.invoke(IPC_CHANNELS.SELECT_FOLDER),
     validateFolder: (path: string) => ipcRenderer.invoke('media:validate-folder', path),
@@ -17,14 +75,15 @@ try {
     saveProgress: (mediaItemId: string, currentTime: number, duration: number) =>
       ipcRenderer.invoke(IPC_CHANNELS.SAVE_PROGRESS, { mediaItemId, currentTime, duration }),
     playVideo: (path: string) => ipcRenderer.invoke('video:play', path),
-    getThumbnail: (videoId: string, filePath: string) => ipcRenderer.invoke('media:get-thumbnail', videoId, filePath),
+    getThumbnail: (videoId: string, filePath: string, role?: string, priority?: string) => ipcRenderer.invoke('media:get-thumbnail', videoId, filePath, role, priority),
+    getThumbnailMetrics: () => ipcRenderer.invoke('media:thumbnail-metrics'),
     openFileLocation: (filePath: string) => ipcRenderer.invoke('media:open-location', filePath),
     updateMediaType: (payload: { id: string; mediaType: string }) => ipcRenderer.invoke('video:update-media-type', payload),
 
     // Profile management APIs
     getProfiles: () => ipcRenderer.invoke('profile:get-all'),
     getActiveProfile: () => ipcRenderer.invoke('profile:get-active'),
-    createProfile: (payload: { name: string; avatar?: string; isDefault?: boolean; folderIds?: string[] }) => ipcRenderer.invoke('profile:create', payload),
+    createProfile: (payload: { name: string; avatar?: string; isDefault?: boolean; folderIds?: string[]; kind?: 'study' | 'entertainment' }) => ipcRenderer.invoke('profile:create', payload),
     updateProfile: (payload: { id: string; name?: string; avatar?: string; isDefault?: boolean; folderIds?: string[] }) => ipcRenderer.invoke('profile:update', payload),
     deleteProfile: (id: string) => ipcRenderer.invoke('profile:delete', id),
     setActiveProfile: (id: string) => ipcRenderer.invoke('profile:set-active', id),
@@ -40,6 +99,13 @@ try {
 
     // Favorites & Playlists integrations
     toggleFavorite: (videoId: string) => ipcRenderer.invoke('media:toggle-favorite', videoId),
+    createFolderPlaylist:(id:string)=>ipcRenderer.invoke('folder:create-playlist',id),
+    setPlaylistSource:(playlistId:string,action:'enable'|'disable'|'reset')=>ipcRenderer.invoke('playlist:source',{playlistId,action}),
+    onStudyPlaylistChanged:(callback:(id:string)=>void)=>{
+      const listener=(_:Electron.IpcRendererEvent,id:string)=>callback(id);
+      ipcRenderer.on('study:changed',listener);
+      return ()=>{ipcRenderer.removeListener('study:changed',listener);};
+    },
     getPlaylists: () => ipcRenderer.invoke('playlist:get-all'),
     getPlaylistById: (id: string) => ipcRenderer.invoke('playlist:get-by-id', id),
     createPlaylist: (payload: { name: string; description?: string }) => ipcRenderer.invoke('playlist:create', payload),
@@ -86,7 +152,7 @@ try {
       return () => ipcRenderer.removeListener('app:confirm-close', listener);
     },
     onTrayCommand: (callback: (cmd: string) => void) => {
-      const listener = (_event: any, cmd: string) => callback(cmd);
+      const listener = (_event: unknown, cmd: string) => callback(cmd);
       ipcRenderer.on('app:tray-command', listener);
       return () => ipcRenderer.removeListener('app:tray-command', listener);
     },
@@ -99,12 +165,13 @@ try {
     skipCurrentFile: () => ipcRenderer.invoke('media:scan-skip-file'),
     forceRescan: (folderPath?: string) => ipcRenderer.invoke('media:scan-force-rescan', folderPath),
     rebuildMetadata: (folderPath?: string) => ipcRenderer.invoke('media:scan-rebuild-metadata', folderPath),
+    rebuildThumbnails: (folderPath?: string) => ipcRenderer.invoke('media:scan-rebuild-thumbnails',folderPath),
     retryFailed: () => ipcRenderer.invoke('media:scan-retry-failed'),
 
     // Phase 6 Intelligence Bridges
     scanDuplicates: () => ipcRenderer.invoke('duplicates:scan'),
     getDuplicates: () => ipcRenderer.invoke('duplicates:get'),
-    resolveDuplicateAction: (payload: any) => ipcRenderer.invoke('duplicates:action', payload),
+    resolveDuplicateAction: (payload: Record<string, unknown>) => ipcRenderer.invoke('duplicates:action', payload),
     getAutoCollections: () => ipcRenderer.invoke('collections:get-auto'),
     getCourses: () => ipcRenderer.invoke('course:get-all'),
     checkFolderHealth: () => ipcRenderer.invoke('folder-health:check-all'),
@@ -116,8 +183,8 @@ try {
     getLibraryAnalytics: () => ipcRenderer.invoke('analytics:get-library-dashboard'),
     notifyPlaybackState: (isPlaying: boolean) => ipcRenderer.invoke('playback:notify-state', { isPlaying }),
 
-    onScanProgress: (callback: (progress: any) => void) => {
-      const listener = (_event: unknown, data: any) => {
+    onScanProgress: (callback: (progress: DetailedScanProgress) => void) => {
+      const listener = (_event: unknown, data: Partial<DetailedScanProgress> & { totalFiles?: number; currentFile?: string }) => {
         const normalized = {
           current: data?.metadataProcessed ?? data?.current ?? 0,
           total: data?.totalFiles ?? data?.videosFound ?? data?.total ?? 0,
@@ -148,8 +215,8 @@ try {
       };
     },
 
-    onRemovalProgress: (callback: (payload: any) => void) => {
-      const listener = (_event: unknown, data: any) => callback(data);
+    onRemovalProgress: (callback: (payload: RemovalProgressPayload) => void) => {
+      const listener = (_event: unknown, data: RemovalProgressPayload) => callback(data);
       ipcRenderer.on('folder:removal-progress', listener);
       return () => {
         ipcRenderer.removeListener('folder:removal-progress', listener);
@@ -158,7 +225,7 @@ try {
 
     // Developer Hub Automatic Documentation API
     getDeveloperHubData: () => ipcRenderer.invoke('devhub:get-data'),
-    logDeveloperHubChange: (payload: any) => ipcRenderer.invoke('devhub:log-change', payload),
+    logDeveloperHubChange: (payload: Record<string, unknown>) => ipcRenderer.invoke('devhub:log-change', payload),
     rebuildDeveloperHubDocs: () => ipcRenderer.invoke('devhub:rebuild-docs'),
 
     // Phase 7 Universal Search API
@@ -176,18 +243,17 @@ try {
 
     // Phase 8 Professional Player API
     getPlayerBookmarks: (videoId?: string) => ipcRenderer.invoke('player:get-bookmarks', videoId),
-    addPlayerBookmark: (record: any) => ipcRenderer.invoke('player:add-bookmark', record),
+    addPlayerBookmark: (record: NewBookmark) => ipcRenderer.invoke('player:add-bookmark', record),
     deletePlayerBookmark: (id: string) => ipcRenderer.invoke('player:delete-bookmark', id),
     getPlayerNotes: (videoId?: string) => ipcRenderer.invoke('player:get-notes', videoId),
-    addPlayerNote: (record: any) => ipcRenderer.invoke('player:add-note', record),
-    updatePlayerNote: (payload: { id: string; updates: any }) => ipcRenderer.invoke('player:update-note', payload),
+    addPlayerNote: (record: NewNote) => ipcRenderer.invoke('player:add-note', record),
+    updatePlayerNote: (payload: { id: string; updates: NoteUpdate }) => ipcRenderer.invoke('player:update-note', payload),
     deletePlayerNote: (id: string) => ipcRenderer.invoke('player:delete-note', id),
     getVideoSettings: (videoId: string) => ipcRenderer.invoke('player:get-video-settings', videoId),
-    saveVideoSettings: (payload: { videoId: string; settings: any }) => ipcRenderer.invoke('player:save-video-settings', payload),
+    saveVideoSettings: (payload: VideoSettingsUpdate) => ipcRenderer.invoke('player:save-video-settings', payload),
     saveVideoScreenshot: (payload: { videoId: string; dataUrl: string }) => ipcRenderer.invoke('player:save-screenshot', payload)
   });
 
-  console.log('[PRELOAD] API EXPOSED SUCCESSFULLY');
 } catch (err) {
   console.error('[PRELOAD] ContextBridge failed:', err);
 }

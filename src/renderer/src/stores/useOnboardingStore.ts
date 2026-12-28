@@ -1,3 +1,4 @@
+import type {DetailedScanProgress} from '../../../shared/media-contracts';
 import { create } from 'zustand';
 import { TOUR_STEPS, TourStep } from '../config/tourSteps';
 
@@ -10,7 +11,7 @@ interface OnboardingState {
   // Folders setup state
   selectedFolders: Array<{ path: string; sizeGb: number; estVideos: number }>;
   isScanning: boolean;
-  scanProgress: { current: number; total: number; file?: string };
+  scanProgress: DetailedScanProgress;
 
   // Tour engine state
   isTourActive: boolean;
@@ -188,10 +189,11 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
     set({ selectedFolders: updated });
 
     if (typeof window !== 'undefined' && window.api) {
+      let registeredId:string|undefined;
       // Step 1: Register folder in DB — scanner requires a DB record to exist first
       if (window.api.createFolder) {
         try {
-          await window.api.createFolder(folderPath);
+          registeredId=(await window.api.createFolder(folderPath)).id;
         } catch (err) {
           console.error('[OnboardingStore] createFolder failed:', err);
         }
@@ -200,7 +202,7 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
       // Step 2: Now scan the registered folder
       if (window.api.scanFolder) {
         const unsub = window.api.onScanProgress?.((prog) => {
-          set({ scanProgress: prog });
+          if(registeredId&&prog.folderId===registeredId)set({ scanProgress: prog });
         });
 
         try {

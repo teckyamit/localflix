@@ -1,3 +1,4 @@
+import {scanDisplay} from '../../../../shared/scan-progress';
 import React from 'react';
 import { useMediaStore } from '../../stores/useMediaStore';
 import { Play, Pause, X, FolderSearch, Film, FileText, Image as ImageIcon, Loader2 } from 'lucide-react';
@@ -16,7 +17,7 @@ export const ScanProgressOverlay: React.FC = () => {
   const thumbnailsGenerated = scanProgress.thumbnailsGenerated || 0;
   const currentFile = scanProgress.file || 'Scanning filesystem...';
 
-  const percent = videosFound > 0 ? Math.min(100, Math.round((metadataProcessed / videosFound) * 100)) : 0;
+  const display=scanDisplay(scanProgress);
 
   return (
     <div className="fixed bottom-6 right-6 z-50 w-96 rounded-2xl bg-zinc-950/90 p-5 shadow-2xl backdrop-blur-xl border border-white/10 text-white transition-all duration-300 animate-in fade-in slide-in-from-bottom-4">
@@ -40,7 +41,7 @@ export const ScanProgressOverlay: React.FC = () => {
                     : 'bg-rose-500/20 text-rose-400 border border-rose-500/30 animate-pulse'
                 }`}
               >
-                {status}
+                {display.label}
               </span>
             </h4>
             <p className="text-xs text-zinc-400 font-mono truncate max-w-[180px]" title={currentFile}>
@@ -82,13 +83,13 @@ export const ScanProgressOverlay: React.FC = () => {
       {/* Progress Bar */}
       <div className="mb-4">
         <div className="flex justify-between items-center text-xs text-zinc-400 mb-1.5">
-          <span>Overall Progress</span>
-          <span className="font-semibold font-mono text-rose-400">{percent}%</span>
+          <span>{display.text}</span>
+          <span className="font-semibold font-mono text-rose-400">{display.percentText}</span>
         </div>
         <div className="h-2 w-full bg-zinc-800 rounded-full overflow-hidden p-0.5 border border-white/5">
           <div
             className="h-full bg-gradient-to-r from-rose-600 via-rose-500 to-pink-500 rounded-full transition-all duration-300"
-            style={{ width: `${percent}%` }}
+            style={{ width: `${display.percent ?? 0}%` }}
           />
         </div>
       </div>
@@ -123,7 +124,7 @@ export const ScanProgressOverlay: React.FC = () => {
           <ImageIcon className="w-4 h-4 text-amber-400 shrink-0" />
           <div className="truncate">
             <div className="text-[10px] text-zinc-400">Thumbnails</div>
-            <div className="font-semibold text-zinc-200 font-mono">{thumbnailsGenerated.toLocaleString()}</div>
+            <div className="font-semibold text-zinc-200 font-mono">{thumbnailsGenerated.toLocaleString()} new · {scanProgress.cacheHits??0} cached · {display.failed} failed · {display.skipped} skipped</div>
           </div>
         </div>
       </div>

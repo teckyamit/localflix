@@ -1,43 +1,74 @@
-import { ipcMain, app } from 'electron';
-import { SettingsRepository } from '../repositories/settings.repository';
+import { app } from 'electron';
+import { handle } from '../ipc';
+import { prisma } from '../db';
+
+const extras = new Set([
+  'closeAction',
+  'minimizeToTray',
+  'autoPlayNext',
+  'hardwareAcceleration',
+  'dontShowQuickStart',
+  'developerMode',
+  'enableBackgroundPlayback',
+]);
+const allowed = new Set([
+  'theme',
+  'language',
+  'defaultFolder',
+  'playbackSpeed',
+  'volume',
+  'shuffle',
+  'repeat',
+  'onboardingCompleted',
+  'onboardingStep',
+  'onboardingSkipped',
+  'tooltipsEnabled',
+  'autoScan',
+  'startupScan',
+  'continueWatchingEnabled',
+  'accentColor',
+  'thumbnailSize',
+  'gridSize',
+]);
+const where = { id: 'global_settings' };
 
 export class SettingsController {
-  private settingsRepository = new SettingsRepository();
-  private static hasRegistered = false;
+  closeAction = 'ask';
+  async read() {
+    const row = await prisma.settings.findUnique({ where });
+    const preferences: Record<string, unknown> = JSON.parse(row?.preferences || '{}');
+    this.closeAction = String(preferences.closeAction || 'ask');
+    const scoped=preferences['profile:'+row?.activeProfileId] as Record<string,unknown>|undefined
+    return { ...row, ...preferences,...scoped };
+  }
 
-  registerHandlers() {
-    if (SettingsController.hasRegistered) return;
-    SettingsController.hasRegistered = true;
-
-    try {
-      ipcMain.removeHandler('settings:get');
-      ipcMain.removeHandler('settings:update');
-      ipcMain.removeHandler('settings:set-startup');
-    } catch {
-    }
-
-    ipcMain.handle('settings:get', async () => {
-      return this.settingsRepository.get();
+  async registerHandlers() {
+    await this.read();
+    handle('settings:get', () => this.read());
+    handle('settings:update', async (_event, input: Record<string, unknown>) => {
+      await prisma.$transaction(async (tx) => {
+        const row = await tx.settings.findUnique({ where });
+        const prefs: Record<string, unknown> = JSON.parse(row?.preferences || '{}');
+        const fields: Record<string, string | boolean | number> = {};
+        for (const [key, value] of Object.entries(input)) {
+          if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')
+            continue;
+          if(['theme','accentColor','playbackSpeed','autoPlayNext','shuffle','repeat','volume','gridSize','thumbnailSize'].includes(key)&&row?.activeProfileId){
+            const scope='profile:'+row.activeProfileId;
+            prefs[scope]={...(prefs[scope] as Record<string,unknown>),[key]:value};
+          } else if (allowed.has(key)) fields[key] = value;
+          else if (extras.has(key)) prefs[key] = value;
+        }
+        const data = { ...fields, preferences: JSON.stringify(prefs) };
+        await tx.settings.upsert({ where, create: { ...where, ...data }, update: data });
+      });
+      await this.read();
+      return { success: true };
     });
-
-    ipcMain.handle('settings:update', async (_event, data) => {
-      try {
-        return await this.settingsRepository.update(data);
-      } catch (err) {
-        console.error('[SettingsController] Failed to update settings:', err);
-        return null;
-      }
-    });
-
-    ipcMain.handle('settings:set-startup', async (_event, enabled: boolean) => {
-      try {
-        app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
-        console.info(`[SettingsController] Configured Windows launch on startup: ${enabled}`);
-        return { success: true };
-      } catch (err) {
-        console.error('[SettingsController] Failed to set login item settings:', err);
-        return { success: false, error: (err as Error).message };
-      }
+    handle('settings:set-startup', (_event, enabled: boolean) => {
+      const target = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+      app.setLoginItemSettings({ openAtLogin: enabled === true, path: target });
+      return { success: true };
     });
   }
 }

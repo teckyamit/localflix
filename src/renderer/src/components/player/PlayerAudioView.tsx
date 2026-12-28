@@ -33,11 +33,11 @@ export const PlayerAudioView: React.FC<PlayerAudioViewProps> = ({
 
   const parsed = useMemo(() => parseFileName(currentVideo.title || currentVideo.fileName), [currentVideo]);
   const title = parsed.title;
-  const artist = (currentVideo as any).artist || (parsed as any).artist || 'LocalFlix Audio Stream';
-  const album = (currentVideo as any).album || (parsed as any).album || 'Offline Library';
+  const artist = currentVideo.artist || 'LocalFlix Audio Stream';
+  const album = currentVideo.album || 'Offline Library';
   const codec = (currentVideo.codec || 'AAC/MP3').toUpperCase();
-  const sampleRate = (currentVideo as any).sampleRate || '48.0 kHz';
-  const bitrate = (currentVideo as any).bitrate || '320 kbps';
+  const sampleRate = currentVideo.sampleRate || '48.0 kHz';
+  const bitrate = currentVideo.bitrate || '320 kbps';
 
   // Canvas Procedural Audio Visualizer Loop
   useEffect(() => {
@@ -144,7 +144,7 @@ export const PlayerAudioView: React.FC<PlayerAudioViewProps> = ({
       {/* Dynamic Background Blur Aura */}
       <div className="absolute inset-0 pointer-events-none opacity-30 blur-3xl">
         <MediaArtwork
-          src={currentVideo.posterPath || (currentVideo as any).thumbnail}
+          src={currentVideo.posterPath || currentVideo.thumbnail}
           title={title}
           type={currentVideo.type}
           className="w-full h-full object-cover scale-150"
@@ -172,21 +172,21 @@ export const PlayerAudioView: React.FC<PlayerAudioViewProps> = ({
               <div className="px-3.5 py-1.5 text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider border-b border-white/10 font-mono mb-1">
                 Visualizer Preset
               </div>
-              {[
+              {([
                 { id: 'spectrum', label: 'Spectrum Bars', icon: Activity },
                 { id: 'wave', label: 'Minimal Wave', icon: Waves },
                 { id: 'pulse', label: 'Circular Pulse', icon: CircleDot },
                 { id: 'glow', label: 'Ambient Glow', icon: Sun },
                 { id: 'static', label: 'Static Artwork', icon: Disc },
                 { id: 'none', label: 'No Animation', icon: Disc }
-              ].map((opt) => {
+              ] as const).map((opt) => {
                 const IconComponent = opt.icon;
                 const isSel = visualizerType === opt.id;
                 return (
                   <button
                     key={opt.id}
                     onClick={() => {
-                      setVisualizerType(opt.id as any);
+                      setVisualizerType(opt.id);
                       setShowVisualizerMenu(false);
                     }}
                     className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between hover:bg-emerald-600/20 hover:text-white transition-colors ${
@@ -221,7 +221,7 @@ export const PlayerAudioView: React.FC<PlayerAudioViewProps> = ({
         <div className="relative group">
           <div className="w-64 h-64 md:w-72 md:h-72 rounded-3xl overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.9)] border border-white/15 relative z-10 bg-zinc-950">
             <MediaArtwork
-              src={currentVideo.posterPath || (currentVideo as any).thumbnail}
+              src={currentVideo.posterPath || currentVideo.thumbnail}
               title={title}
               type={currentVideo.type}
               className="w-full h-full object-cover"

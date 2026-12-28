@@ -1,10 +1,15 @@
+import {scanCard,scanDisplay} from '../../../shared/scan-progress';
+import {useProfileStore} from '../stores/useProfileStore';
+import { formatByteSize, formatPlural } from '../../../shared/format';
+import {CreateStudyPlaylist} from '../components/StudyPlaylistControls';
+import {category,isMusic} from '../../../shared/catalog';
 import { useState, useEffect, useMemo } from 'react';
 import { 
   Folder, Plus, Trash2, RefreshCw, Layers, HardDrive, FileText, 
   CheckCircle2, AlertTriangle, Search, X, Calendar, Play, 
   Clock
 } from 'lucide-react';
-import { useMediaStore } from '../stores/useMediaStore';
+import { useMediaStore, type MediaItem } from '../stores/useMediaStore';
 import { useToastStore } from '../stores/useToastStore';
 import { usePlayerStore } from '../stores/usePlayerStore';
 import { cleanMovieTitle } from '../utils/mediaUtils';
@@ -32,6 +37,8 @@ export default function Library() {
     rescanFolder
   } = useMediaStore();
   
+  const profileId=useProfileStore(state=>state.activeProfile?.id);
+  const display=scanDisplay(scanProgress);
   const addToast = useToastStore((s) => s.addToast);
 
   const [activeTab, setActiveTab] = useState<'folders' | 'files' | 'health'>('folders');
@@ -41,7 +48,7 @@ export default function Library() {
     folderPath: '',
   });
   const [scanningFolders, setScanningFolders] = useState<Set<string>>(new Set());
-  const filterVideos = useAdvancedFilterStore((s) => s.filterVideos);
+  const advancedFilters = useAdvancedFilterStore();
 
 
 
@@ -62,52 +69,34 @@ export default function Library() {
   const [filterDuplicatesOnly, setFilterDuplicatesOnly] = useState(false);
   const [filterMissingOnly, setFilterMissingOnly] = useState(false);
   const [fileStatus, setFileStatus] = useState<Record<string, boolean>>({});
-  const [inspectVideo, setInspectVideo] = useState<any | null>(null);
+  const [inspectVideo, setInspectVideo] = useState<MediaItem | null>(null);
 
   // Verify file existence on disk
   useEffect(() => {
+    let disposed=false;
     if (mediaItems.length > 0 && window.api?.verifyFiles) {
       window.api.verifyFiles(mediaItems.map((m) => m.id)).then((status) => {
-        setFileStatus(status);
+        if(!disposed)setFileStatus(status);
       }).catch((err) => {
         console.error('Failed to verify files:', err);
       });
     }
+    return ()=>{disposed=true;};
   }, [mediaItems]);
 
-  // Subscribe to scan:completed events from the main process.
-  // When a scan fully commits to the DB, immediately reload library + folders
-  // without any fixed-delay hacks.
-  useEffect(() => {
-    if (!window.api?.onScanCompleted) return;
-    const unsub = window.api.onScanCompleted((info) => {
-      console.log(
-        `[Library] scan:completed received — folderId=${info.folderId ?? 'n/a'}, count=${info.count}. Reloading library...`,
-      );
-      fetchLibrary();
-    });
-    return () => { unsub(); };
-  }, [fetchLibrary]);
-
   const handleSelectFolder = async () => {
-    console.log('[Library] handleSelectFolder — opening folder picker...');
     try {
       let folderPath: string | null = null;
 
       if (window.api?.selectFolder) {
-        console.log('[Library]   Using Electron dialog.showOpenDialog');
         folderPath = await window.api.selectFolder();
-        console.log(`[Library]   Dialog returned: ${folderPath ?? '(cancelled)'}`);
       } else if (typeof window !== 'undefined' && 'showDirectoryPicker' in window) {
-        console.log('[Library]   Falling back to browser showDirectoryPicker');
         try {
           // @ts-expect-error Web directory picker API fallback for browser environment
           const handle = await window.showDirectoryPicker();
           folderPath = handle.name;
-          console.log(`[Library]   showDirectoryPicker returned handle name: ${folderPath}`);
         } catch (err) {
           if ((err as Error).name === 'AbortError') {
-            console.log('[Library]   showDirectoryPicker aborted by user');
             return;
           }
         }
@@ -117,33 +106,27 @@ export default function Library() {
 
       // If user pressed Cancel or dialog returned null, DO NOTHING!
       if (!folderPath) {
-        console.log('[Library]   Folder picker returned null — no action taken');
         return;
       }
 
       // Validate folder access & permissions
       if (window.api?.validateFolder) {
-        console.log(`[Library]   Validating folder access for: ${folderPath}`);
         const val = await window.api.validateFolder(folderPath);
         if (!val.valid) {
           console.warn(`[Library]   Folder validation FAILED: ${val.error}`);
           addToast(val.error || 'Selected directory is invalid or inaccessible.', 'error');
           return;
         }
-        console.log(`[Library]   ✓ Folder validation passed`);
       }
 
       // Check if folder is already added
       if (libraryFolders.some((f) => f.path === folderPath)) {
-        console.log(`[Library]   Duplicate folder detected: ${folderPath}`);
         setDuplicateFolderModal({ isOpen: true, folderPath });
         return;
       }
 
       // Add folder to DB and trigger initial scan
-      console.log(`[Library]   Adding folder and triggering scan: ${folderPath}`);
       await addFolder(folderPath);
-      console.log(`[Library]   ✓ addFolder complete for: ${folderPath}`);
       addToast(`Added and started scanning folder target: ${folderPath}`, 'success');
     } catch (error) {
       console.error('[Library] handleSelectFolder FAILED:', error);
@@ -153,20 +136,17 @@ export default function Library() {
 
   const handleManualScan = async (folderId: string) => {
     if (scanningFolders.has(folderId)) {
-      console.log(`[Library] handleManualScan — scan already in progress for id=${folderId}, ignoring`);
       return;
     }
     setScanningFolders((prev) => new Set(prev).add(folderId));
     const folder = libraryFolders.find((f) => f.id === folderId);
     const folderName = folder ? folder.name : 'folder';
-    console.log(`[Library] handleManualScan — rescanning "${folderName}" (id=${folderId})`);
     try {
       const res = await rescanFolder(folderId);
       if (res && !res.success) {
         console.error(`[Library] Rescan FAILED for "${folderName}": ${res.error}`);
         addToast(`Scan failed for “${folderName}”: ${res.error || 'Folder path does not exist on disk.'}`, 'error');
       } else {
-        console.log(`[Library] ✓ Rescan complete for "${folderName}" — ${res?.count ?? 'n/a'} file(s) in library`);
         addToast(`Scan complete for “${folderName}”. Library has been refreshed.`, 'success');
       }
     } finally {
@@ -239,12 +219,9 @@ export default function Library() {
 
   // Filtered & Sorted items for list view
   const filteredAndSortedItems = useMemo(() => {
-    // Exclude audio/music files from the movies library list
-    let result = mediaItems.filter(
-      (m) => m.mediaType !== 'MUSIC' && m.type !== 'MUSIC' && !m.filePath.match(/\.(mp3|flac|wav|aac|m4a|ogg|opus|wma|aiff|alac)$/i)
-    );
+    let result = [...mediaItems];
 
-    result = filterVideos(result);
+    result = advancedFilters.filterVideos(result);
 
     if (filterDuplicatesOnly) {
       const counts: Record<string, number> = {};
@@ -268,7 +245,7 @@ export default function Library() {
     }
 
     if (selectedMediaType !== 'All') {
-      result = result.filter((m) => m.mediaType === selectedMediaType);
+      result = result.filter(m=>selectedMediaType==='MUSIC_VIDEO'?isMusic(m):category(m)===selectedMediaType);
     }
 
     if (selectedGenre !== 'All') {
@@ -311,17 +288,13 @@ export default function Library() {
     }
 
     return result;
-  }, [mediaItems, searchQuery, selectedGenre, selectedMediaType, selectedResolution, selectedYear, selectedExtension, sortBy, filterDuplicatesOnly, filterMissingOnly, fileStatus]);
+  }, [mediaItems, searchQuery, selectedGenre, selectedMediaType, selectedResolution, selectedYear, selectedExtension, sortBy, filterDuplicatesOnly, filterMissingOnly, fileStatus, advancedFilters]);
 
   // Compute total size
   const totalBytes = mediaItems.reduce((acc, item) => acc + item.fileSize, 0);
-  const totalGb = (totalBytes / (1024 * 1024 * 1024)).toFixed(2);
+  const totalSizeLabel = formatByteSize(totalBytes);
 
-  const formatSize = (bytes: number) => {
-    if (bytes === 0) return '0.00 GB';
-    const gb = bytes / (1024 * 1024 * 1024);
-    return `${gb.toFixed(2)} GB`;
-  };
+  const formatSize = (bytes: number) => formatByteSize(bytes);
 
   const formatDate = (dateVal: string | Date | null | undefined) => {
     if (!dateVal) return 'Never';
@@ -330,7 +303,10 @@ export default function Library() {
   };
 
   return (
-    <div className="flex-1 bg-app-bg overflow-y-auto h-full text-app-text p-8 animate-fade-in select-none">
+    <div
+      className="flex-1 bg-app-bg overflow-y-auto h-full text-app-text p-8 animate-fade-in select-none"
+      style={activeTab === 'folders' ? { paddingBottom: 'var(--floating-clearance, 2rem)' } : undefined}
+    >
       {/* Title */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
         <div>
@@ -364,7 +340,7 @@ export default function Library() {
           </div>
           <div>
             <span className="text-[10px] font-bold text-app-text-muted uppercase tracking-wider block">Total Assets</span>
-            <span className="text-2xl font-black font-outfit text-app-text">{mediaItems.length} items</span>
+            <span className="text-2xl font-black font-outfit text-app-text">{formatPlural(mediaItems.length, 'item')}</span>
           </div>
         </div>
 
@@ -374,7 +350,7 @@ export default function Library() {
           </div>
           <div>
             <span className="text-[10px] font-bold text-app-text-muted uppercase tracking-wider block">Library Size</span>
-            <span className="text-2xl font-black font-outfit text-app-text">{totalGb} GB</span>
+            <span className="text-2xl font-black font-outfit text-app-text">{totalSizeLabel}</span>
           </div>
         </div>
 
@@ -384,7 +360,7 @@ export default function Library() {
           </div>
           <div>
             <span className="text-[10px] font-bold text-app-text-muted uppercase tracking-wider block">Scanned Roots</span>
-            <span className="text-2xl font-black font-outfit text-app-text">{libraryFolders.length} folders</span>
+            <span className="text-2xl font-black font-outfit text-app-text">{formatPlural(libraryFolders.length, 'folder')}</span>
           </div>
         </div>
       </div>
@@ -429,17 +405,17 @@ export default function Library() {
           <div className="flex items-center justify-between gap-4 mb-3">
             <div className="flex items-center gap-2">
               <RefreshCw className="w-5 h-5 text-accent animate-spin" />
-              <span className="font-bold text-sm">Scanning folders in progress...</span>
+              <span className="font-bold text-sm">{display.label} · {display.text}</span>
             </div>
             <span className="text-xs text-accent font-bold">
-              {scanProgress.total > 0 ? Math.round((scanProgress.current / scanProgress.total) * 100) : 0}%
+              {display.percentText}
             </span>
           </div>
           
           <div className="w-full bg-app-surface h-2 rounded-full overflow-hidden mb-2">
             <div 
               className="bg-accent h-full transition-all duration-300"
-              style={{ width: `${scanProgress.total > 0 ? (scanProgress.current / scanProgress.total) * 100 : 0}%` }}
+              style={{ width: `${display.percent ?? 0}%` }}
             />
           </div>
           <p className="text-xs text-app-text-muted font-mono truncate">{scanProgress.file}</p>
@@ -453,7 +429,9 @@ export default function Library() {
         ) : (
           /* Folders List Layout */
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {libraryFolders.map((folder) => (
+            {libraryFolders.map((folder) => {
+              const card=scanCard(folder,scanProgress,profileId);
+              return (
               <div 
                 key={folder.id} 
                 className="bg-app-card border border-app-card-border p-6 rounded-3xl flex flex-col justify-between gap-4 shadow-lg hover:border-app-border-hover transition-colors"
@@ -473,14 +451,14 @@ export default function Library() {
                     </div>
                   </div>
 
-                  <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider ${
-                    isScanning || scanningFolders.has(folder.id) ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30 animate-pulse' :
+                  <span className={`text-[10px] text-center max-w-[50%] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider ${
+                    card.active ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30 animate-pulse' :
                     folder.status === 'SCANNING' ? 'bg-amber-600/10 text-amber-500 border border-amber-500/20' :
                     folder.status === 'COMPLETED' ? 'bg-emerald-600/10 text-emerald-500 border border-emerald-500/20' :
                     folder.status === 'ERROR' ? 'bg-red-600/10 text-red-500 border border-red-500/20' :
                     'bg-app-surface text-app-text-muted'
                   }`}>
-                    {isScanning || scanningFolders.has(folder.id) ? (scanProgress.status || 'SCANNING') : folder.status}
+                    {card.label}
                   </span>
                 </div>
 
@@ -488,14 +466,12 @@ export default function Library() {
                   <div>
                     <span className="text-zinc-500 block">Total Videos</span>
                     <span className="font-extrabold text-zinc-200 mt-0.5 block font-mono">
-                      {isScanning || scanningFolders.has(folder.id)
-                        ? `${(scanProgress.metadataProcessed || scanProgress.current || 0).toLocaleString()} / ${(scanProgress.videosFound || scanProgress.total || 0).toLocaleString()} files`
-                        : `${folder.totalFiles} files`}
+                      {card.files}
                     </span>
                   </div>
                   <div>
                     <span className="text-zinc-500 block">Folder Size</span>
-                    <span className="font-extrabold text-zinc-200 mt-0.5 block">{formatSize(folder.totalSize)}</span>
+                    <span className="font-extrabold text-zinc-200 mt-0.5 block">{card.bytes===undefined?'…':formatSize(card.bytes)}</span>
                   </div>
                   <div className="col-span-2">
                     <span className="text-zinc-500 block">Last Scan Execution</span>
@@ -503,7 +479,7 @@ export default function Library() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-4 pt-2">
+                <div className="flex items-center justify-between gap-4 pt-2 flex-wrap">
                   <div className="flex items-center gap-3">
                     <span className="text-xs text-zinc-500 font-semibold">Watching Enabled</span>
                     <button
@@ -518,15 +494,16 @@ export default function Library() {
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CreateStudyPlaylist folderId={folder.id} path={folder.path}/>
                     <button
                       disabled={isScanning || scanningFolders.has(folder.id)}
                       onClick={() => handleManualScan(folder.id)}
                       className="bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 disabled:cursor-not-allowed text-white p-2.5 rounded-xl transition-colors border border-zinc-750 flex items-center gap-1.5 text-xs font-semibold"
                       title="Rescan folder files manually"
                     >
-                      <RefreshCw className={`w-3.5 h-3.5 ${scanningFolders.has(folder.id) ? 'animate-spin' : ''}`} />
-                      {scanningFolders.has(folder.id) ? 'Scanning...' : 'Scan'}
+                      <RefreshCw className={`w-3.5 h-3.5 ${card.active ? 'animate-spin' : ''}`} />
+                      {card.active ? 'Scanning...' : scanningFolders.has(folder.id) ? 'Queued' : 'Scan'}
                     </button>
                     <button
                       onClick={async () => {
@@ -546,7 +523,7 @@ export default function Library() {
                   </div>
                 </div>
               </div>
-            ))}
+            );})}
           </div>
         )
       ) : activeTab === 'health' ? (
@@ -602,7 +579,7 @@ export default function Library() {
                     { value: 'MUSIC_VIDEO', label: '🎵 Music' }
                   ]}
                   value={selectedMediaType}
-                  onChange={(val) => setSelectedMediaType(val as any)}
+                  onChange={(val) => setSelectedMediaType(val as typeof selectedMediaType)}
                 />
 
                 {/* Resolution Filter */}
@@ -642,7 +619,7 @@ export default function Library() {
                   { value: 'size', label: 'Sort: Largest Files' }
                 ]}
                 value={sortBy}
-                onChange={(val) => setSortBy(val as any)}
+                onChange={(val) => setSortBy(val as typeof sortBy)}
                 align="right"
               />
 
@@ -844,7 +821,7 @@ export default function Library() {
   );
 }
 
-function DetailModal({ item, onClose }: { item: any; onClose: () => void }) {
+function DetailModal({ item, onClose }: { item: MediaItem; onClose: () => void }) {
   const playVideo = usePlayerStore((state) => state.playVideo);
 
   return (
@@ -919,7 +896,7 @@ function DetailModal({ item, onClose }: { item: any; onClose: () => void }) {
           <div className="space-y-4 text-xs">
             <div>
               <span className="text-zinc-500 block mb-1">Genres</span>
-              <span className="text-zinc-350 font-medium">{item.genres || 'Unknown'}</span>
+              <span className="text-zinc-350 font-medium">{item.genre || 'Unknown'}</span>
             </div>
             <div>
               <span className="text-zinc-500 block mb-1">File Info</span>
@@ -927,7 +904,7 @@ function DetailModal({ item, onClose }: { item: any; onClose: () => void }) {
                 {item.fileName}
               </span>
               <span className="text-zinc-400 font-mono text-[10px]">
-                Size: {item.fileSize ? (item.fileSize / (1024 * 1024 * 1024)).toFixed(2) : (item.size / (1024 * 1024 * 1024)).toFixed(2)} GB
+                Size: {item.fileSize ? (item.fileSize / (1024 * 1024 * 1024)).toFixed(2) : '0.00'} GB
               </span>
             </div>
           </div>

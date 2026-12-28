@@ -1,3 +1,4 @@
+import { category } from '../../../shared/catalog';
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Film, Search, X, FolderOpen } from 'lucide-react';
@@ -38,11 +39,8 @@ export default function Movies() {
 
   // Filter ONLY Movies (mediaType === 'MOVIE' or fallback type === 'MOVIE')
   const movieItems = useMemo(() => {
-    return mediaItems.filter(
-      (m) => (m.mediaType === 'MOVIE' || (!m.mediaType && m.type === 'MOVIE')) &&
-        !m.filePath?.match(/\.(mp3|flac|wav|aac|m4a|ogg|opus|wma|aiff|alac)$/i)
-    );
-  }, [mediaItems]);
+    return mediaItems.filter(m=>activeProfile?.kind!=='study'&&m.profileId===activeProfile?.id&&category(m)==='MOVIE');
+  },[mediaItems,activeProfile]);
 
   // Compute unique genres & resolutions for filters
   const uniqueGenres = useMemo(() => {
@@ -182,7 +180,7 @@ export default function Movies() {
           <CustomSelect
             options={sortOptions}
             value={sortBy}
-            onChange={(val) => setSortBy(val as any)}
+            onChange={(val) => setSortBy(val as typeof sortBy)}
             align="right"
           />
         </div>

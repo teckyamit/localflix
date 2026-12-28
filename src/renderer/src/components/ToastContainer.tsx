@@ -6,7 +6,7 @@ export default function ToastContainer() {
 
   return (
     <div 
-      className="fixed bottom-6 right-6 z-50 flex flex-col gap-3 pointer-events-none select-none max-w-sm w-full"
+      className="flex flex-col gap-3 pointer-events-none select-none w-80 max-w-full mb-[14px] empty:hidden max-h-[36vh] overflow-y-auto"
       role="status"
       aria-live="polite"
     >

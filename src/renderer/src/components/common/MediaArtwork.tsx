@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Film, Tv, Music, BookOpen, GraduationCap, Sparkles, Layers } from 'lucide-react';
-import { parseFileName } from '../../utils/mediaUtils';
+import { formatDisplayTitle } from '../../../../shared/displayTitle';
 import { useProfileStore } from '../../stores/useProfileStore';
 import { getProfileConfig } from '../../config/profileConfig';
 
@@ -16,6 +16,8 @@ export interface MediaArtworkProps {
   aspectRatio?: 'poster' | 'video' | 'square' | 'fill';
   showBadges?: boolean;
   alt?: string;
+  compact?: boolean;
+  onImageError?: () => void;
 }
 
 export function getFormattedMediaUrl(pathVal?: string | null): string | null {
@@ -28,7 +30,7 @@ export function getFormattedMediaUrl(pathVal?: string | null): string | null {
   ) {
     return pathVal;
   }
-  return `media://?path=${encodeURIComponent(pathVal)}`;
+  return `media://artwork/?path=${encodeURIComponent(pathVal)}`;
 }
 
 export default function MediaArtwork({
@@ -42,25 +44,28 @@ export default function MediaArtwork({
   className = '',
   aspectRatio = 'poster',
   showBadges: _showBadges = false,
-  alt
+  alt,
+  compact = false,
+  onImageError
 }: MediaArtworkProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
 
   const activeProfile = useProfileStore((state) => state.activeProfile);
   const profileConfig = getProfileConfig(activeProfile);
 
   const formattedUrl = getFormattedMediaUrl(src);
-  const parsed = parseFileName(title || fileName || '');
-  const displayTitle = parsed.title;
+  const displayTitle = formatDisplayTitle(title, { fileName });
 
   const normalizedType = (mediaType || type || 'MOVIE').toUpperCase();
 
-  // Reset error state if src changes
+  // Reset error/loaded state safely without stranding synchronously cached images at opacity-0
   useEffect(() => {
     setImgFailed(false);
-    setImgLoaded(false);
-  }, [src]);
+    const el = imgRef.current;
+    setImgLoaded(Boolean(el && el.complete && el.naturalWidth > 0));
+  }, [formattedUrl]);
 
   // Determine profile-aware placeholder theme styling & icons
   const getTheme = () => {
@@ -167,14 +172,19 @@ export default function MediaArtwork({
       {formattedUrl && !imgFailed ? (
         <div className="absolute inset-0">
           <img
+            key={formattedUrl}
+            ref={imgRef}
             src={formattedUrl}
             alt={alt || displayTitle}
             onLoad={() => setImgLoaded(true)}
-            onError={() => setImgFailed(true)}
+            onError={() => {
+              setImgFailed(true);
+              onImageError?.();
+            }}
             className={`w-full h-full object-cover transition-opacity duration-300 ${
               imgLoaded ? 'opacity-100' : 'opacity-0'
             }`}
-            loading="lazy"
+            loading="eager"
           />
           {/* Subtle gradient vignette over real poster */}
           <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-transparent to-transparent opacity-60 pointer-events-none" />
@@ -183,10 +193,10 @@ export default function MediaArtwork({
 
       {/* UNIFIED PROFILE-AWARE PLACEHOLDER (Rendered ONLY if thumbnail is missing or failed) */}
       {(!formattedUrl || imgFailed) && (
-        <div className={`absolute inset-0 flex flex-col items-center justify-center p-4 border border-zinc-850/60 shadow-inner ${theme.bg}`}>
+        <div className={`absolute inset-0 flex flex-col items-center justify-center ${compact ? 'p-1' : 'p-4'} border border-zinc-850/60 shadow-inner ${theme.bg}`}>
           {/* Centered Placeholder Icon */}
-          <div className={`w-14 h-14 rounded-2xl border flex items-center justify-center shadow-2xl backdrop-blur-sm transition-transform duration-300 group-hover:scale-110 ${theme.containerBg} ${theme.accentColor} ${theme.glow}`}>
-            <IconComponent className="w-7 h-7 stroke-[1.8]" />
+          <div className={`${compact ? 'w-8 h-8 rounded-lg' : 'w-14 h-14 rounded-2xl'} border flex items-center justify-center shadow-2xl backdrop-blur-sm transition-transform duration-300 group-hover:scale-110 ${theme.containerBg} ${theme.accentColor} ${theme.glow}`}>
+            <IconComponent className={`${compact ? 'w-4 h-4' : 'w-7 h-7'} stroke-[1.8]`} />
           </div>
         </div>
       )}

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { HashRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import Sidebar from './components/Sidebar';
 import Profiles from './pages/Profiles';
@@ -17,6 +17,8 @@ import LearningHub from './pages/LearningHub';
 import FeatureCenter from './pages/FeatureCenter';
 import { useOnboardingStore } from './stores/useOnboardingStore';
 import { useAppearanceStore } from './stores/useAppearanceStore';
+import { useProfileStore } from './stores/useProfileStore';
+import { AvailabilityProvider } from './hooks/useAvailability';
 import ToastContainer from './components/ToastContainer';
 import FirstLaunchModal from './components/onboarding/FirstLaunchModal';
 import SpotlightOverlay from './components/onboarding/SpotlightOverlay';
@@ -53,8 +55,39 @@ function AppLayout({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
+  const profileId = useProfileStore((state) => state.activeProfile?.id);
   const initOnboarding = useOnboardingStore((state) => state.initOnboarding);
   const { removalProgressInfo, setRemovalProgressInfo, removeFolderSafely } = useMediaStore();
+  const mini=usePlayerStore(s=>!!s.currentVideo&&s.playerMode==='mini');
+  const [floatingBottom,setFloatingBottom]=useState<number>();
+  useEffect(()=>{
+    const player=mini?document.querySelector('[data-tour="player-overlay"]'):null;
+    if(!player){setFloatingBottom(undefined);return;}
+    const resize=()=>setFloatingBottom(window.innerHeight-player.getBoundingClientRect().top+14);
+    const observer=new ResizeObserver(resize);
+    resize();
+    observer.observe(player);
+    window.addEventListener('resize',resize);
+    return ()=>{observer.disconnect();window.removeEventListener('resize',resize);};
+  },[mini]);
+  const floatingControls = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const controls = floatingControls.current;
+    if (!controls) return;
+    // Let the last folder row scroll clear of the actual floating stack.
+    const root = document.documentElement;
+    const measure = () => {
+      const space = window.innerHeight - controls.getBoundingClientRect().top + 14;
+      root.style.setProperty('--floating-clearance', Math.ceil(space) + 'px');
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(controls);
+    measure();
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--floating-clearance');
+    };
+  }, [profileId, floatingBottom]);
   const [showFirstCloseModal, setShowFirstCloseModal] = useState(false);
 
   useEffect(() => {
@@ -65,14 +98,14 @@ export default function App() {
     let unbindClose: (() => void) | undefined;
     let unbindTray: (() => void) | undefined;
 
-    if ((window.api as any)?.onCloseRequested) {
-      unbindClose = (window.api as any).onCloseRequested(() => {
+    if (window.api?.onCloseRequested) {
+      unbindClose = window.api.onCloseRequested(() => {
         setShowFirstCloseModal(true);
       });
     }
 
-    if ((window.api as any)?.onTrayCommand) {
-      unbindTray = (window.api as any).onTrayCommand((cmd: string) => {
+    if (window.api?.onTrayCommand) {
+      unbindTray = window.api.onTrayCommand((cmd: string) => {
         const playerState = usePlayerStore.getState();
         if (cmd === 'play-pause') {
           playerState.setIsPlaying(!playerState.isPlaying);
@@ -87,6 +120,7 @@ export default function App() {
     }
 
     return () => {
+      mediaSessionSync.dispose();
       if (unbindClose) unbindClose();
       if (unbindTray) unbindTray();
     };
@@ -101,9 +135,9 @@ export default function App() {
       }
     }
     if (action === 'tray') {
-      if ((window.api as any)?.hideToTray) (window.api as any).hideToTray();
+      void window.api?.hideToTray?.().catch(error => console.warn('Could not minimize to tray', error));
     } else {
-      if ((window.api as any)?.exitApp) (window.api as any).exitApp();
+      void window.api?.exitApp?.().catch(error => console.warn('Could not exit', error));
     }
   };
 
@@ -118,129 +152,143 @@ export default function App() {
   return (
     <Router>
       <div className="relative w-screen h-screen overflow-hidden bg-app-bg text-app-text font-sans">
-        <Routes>
-          <Route path="/" element={<Profiles />} />
-          
-          <Route
-            path="/home"
-            element={
-              <AppLayout>
-                <Home />
-              </AppLayout>
-            }
-          />
-          
-          <Route
-            path="/movies"
-            element={
-              <AppLayout>
-                <Movies />
-              </AppLayout>
-            }
-          />
+        <AvailabilityProvider key={profileId}>
+          <Routes>
+            <Route path="/" element={<Profiles />} />
 
-          <Route
-            path="/tv"
-            element={
-              <AppLayout>
-                <TvShows />
-              </AppLayout>
-            }
-          />
-          
-          <Route
-            path="/library"
-            element={
-              <AppLayout>
-                <Library />
-              </AppLayout>
-            }
-          />
+            <Route
+              path="/home"
+              element={
+                <AppLayout>
+                  <Home />
+                </AppLayout>
+              }
+            />
 
-          <Route
-            path="/music"
-            element={
-              <AppLayout>
-                <Music />
-              </AppLayout>
-            }
-          />
-          
-          <Route
-            path="/search"
-            element={
-              <AppLayout>
-                <Search />
-              </AppLayout>
-            }
-          />
+            <Route
+              path="/movies"
+              element={
+                <AppLayout>
+                  <Movies />
+                </AppLayout>
+              }
+            />
 
-          <Route
-            path="/statistics"
-            element={
-              <AppLayout>
-                <Statistics />
-              </AppLayout>
-            }
-          />
+            <Route
+              path="/tv"
+              element={
+                <AppLayout>
+                  <TvShows />
+                </AppLayout>
+              }
+            />
 
-          <Route
-            path="/tags"
-            element={
-              <AppLayout>
-                <Tags />
-              </AppLayout>
-            }
-          />
-          
-          <Route
-            path="/settings"
-            element={
-              <AppLayout>
-                <Settings />
-              </AppLayout>
-            }
-          />
-          
-          <Route
-            path="/playlists"
-            element={
-              <AppLayout>
-                <Playlists />
-              </AppLayout>
-            }
-          />
+            <Route
+              path="/tv/:seriesId"
+              element={
+                <AppLayout>
+                  <TvShows />
+                </AppLayout>
+              }
+            />
 
-          <Route
-            path="/learning-hub"
-            element={
-              <AppLayout>
-                <LearningHub />
-              </AppLayout>
-            }
-          />
-          
-          <Route
-            path="/features"
-            element={
-              <AppLayout>
-                <FeatureCenter />
-              </AppLayout>
-            }
-          />
-          
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+            <Route
+              path="/library"
+              element={
+                <AppLayout>
+                  <Library />
+                </AppLayout>
+              }
+            />
 
-        {/* Global Now Playing Universal Return Dock */}
-        <GlobalNowPlayingBar />
+            <Route
+              path="/music"
+              element={
+                <AppLayout>
+                  <Music />
+                </AppLayout>
+              }
+            />
 
-        {/* Video Player overlay */}
-        <Player />
+            <Route
+              path="/search"
+              element={
+                <AppLayout>
+                  <Search />
+                </AppLayout>
+              }
+            />
+
+            <Route
+              path="/statistics"
+              element={
+                <AppLayout>
+                  <Statistics />
+                </AppLayout>
+              }
+            />
+
+            <Route
+              path="/tags"
+              element={
+                <AppLayout>
+                  <Tags />
+                </AppLayout>
+              }
+            />
+
+            <Route
+              path="/settings"
+              element={
+                <AppLayout>
+                  <Settings />
+                </AppLayout>
+              }
+            />
+
+            <Route
+              path="/playlists"
+              element={
+                <AppLayout>
+                  <Playlists />
+                </AppLayout>
+              }
+            />
+
+            <Route
+              path="/learning-hub"
+              element={
+                <AppLayout>
+                  <LearningHub />
+                </AppLayout>
+              }
+            />
+
+            <Route
+              path="/features"
+              element={
+                <AppLayout>
+                  <FeatureCenter />
+                </AppLayout>
+              }
+            />
+
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+
+          {/* Global Now Playing Universal Return Dock */}
+          <GlobalNowPlayingBar />
+
+          {/* Video Player overlay */}
+          <Player />
+        </AvailabilityProvider>
 
         {/* Toast Container & Global Task Manager */}
-        <ToastContainer />
-        <GlobalTaskManagerWidget />
+        <div ref={floatingControls} className="fixed right-6 z-40 pointer-events-none flex flex-col items-end max-w-[calc(100vw-48px)]" style={{bottom:floatingBottom??'1.5rem'}}>
+          <ToastContainer />
+          <FloatingHelpButton />
+          <GlobalTaskManagerWidget />
+        </div>
         <ScanDashboardModal />
         <LibraryRemovalModal
           removalInfo={removalProgressInfo}
@@ -253,7 +301,6 @@ export default function App() {
         {/* Onboarding Setup & Interactive Tour */}
         <FirstLaunchModal />
         <SpotlightOverlay />
-        <FloatingHelpButton />
 
         {/* First Time Window Close Confirmation Modal */}
         <FirstTimeCloseModal

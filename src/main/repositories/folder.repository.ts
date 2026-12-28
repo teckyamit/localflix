@@ -24,9 +24,10 @@ export class FolderRepository {
     });
   }
 
-  async create(data: { profileId: string; path: string; name: string }) {
+  async create(data: { profileId: string; path: string; name: string }, study = false) {
     return prisma.folder.create({
       data: {
+        ...(study ? {studySource:{create:{}}} : {}),
         profileId: data.profileId,
         path: data.path,
         name: data.name,

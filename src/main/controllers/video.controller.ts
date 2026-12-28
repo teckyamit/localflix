@@ -1,5 +1,9 @@
-import { ipcMain, dialog, BrowserWindow } from 'electron';
-import { prisma } from '../db';
+import {studyPlaylists} from '../services/study-source';
+import { isMedia } from '../server';
+import { handle } from '../ipc';
+import { dialog, BrowserWindow } from 'electron';
+import { backupBeforeChange, restoreStorage, snapshot } from '../storage';
+import { databaseFile, schemaFile, prisma } from '../db';
 import { IPC_CHANNELS } from '../../shared/ipc-channels';
 import { VideoRepository } from '../repositories/video.repository';
 import { PlaylistRepository } from '../repositories/playlist.repository';
@@ -13,6 +17,7 @@ import path from 'path';
 import { ProfileRepository } from '../repositories/profile.repository';
 import { PlaybackHistoryService } from '../services/playback-history.service';
 import { MetadataService } from '../services/metadata.service';
+import { ThumbnailService } from '../services/thumbnail.service';
 import { MediaClassifier } from '../../shared/services/mediaClassifier';
 
 import { ScanPipelineEngine } from '../services/pipeline/scan-pipeline-engine';
@@ -25,8 +30,10 @@ import { missingFileRecoveryService } from '../services/missing-file-recovery.se
 import { libraryHealthScannerService } from '../services/library-health-scanner.service';
 import { libraryAnalyticsService } from '../services/library-analytics.service';
 import { DeveloperHubAutoLoggerService } from '../services/developer-hub-auto-logger.service';
-import { universalSearchService } from '../services/universal-search.service';
-import { searchHistoryAnalyticsService } from '../services/search-history-analytics.service';
+import {catalogRevision} from '../catalogRevision';
+import { searchIndex } from '../services/universal-search.service';
+import { describeProfile,availability,searchForProfile, ownedVideo, currentProfile } from '../workspace';
+import type {NewNote, NewBookmark, NoteUpdate, VideoSettingsUpdate} from '../../shared/media-contracts';
 import { playerNotesBookmarksService } from '../services/player-notes-bookmarks.service';
 
 export class VideoController {
@@ -45,6 +52,19 @@ export class VideoController {
     this.watcherService = watcherService;
   }
 
+  private pickedFolders=new Set<string>();
+  private pickedFiles=new Set<string>();
+
+  private async approvedFolder(input:string){
+    if(typeof input!=='string'||!path.isAbsolute(input)) throw new Error('Choose a folder in LocalFlix');
+    const absolute=path.resolve(input);
+    const active=await this.profileRepository.getActive();
+    const existing=active?.folders.find(f=>path.resolve(f.path).toLowerCase()===absolute.toLowerCase());
+    if(existing)return existing.path;
+    if(!this.pickedFolders.has(absolute)) throw new Error('Choose a folder in LocalFlix');
+    return absolute;
+  }
+
   private static hasRegistered = false;
 
   registerHandlers(mainWindow: BrowserWindow | null) {
@@ -54,42 +74,42 @@ export class VideoController {
     if (VideoController.hasRegistered) return;
     VideoController.hasRegistered = true;
 
-    ipcMain.handle('media:scan-pause', async () => {
+    handle('media:scan-pause', async () => {
       return { success: ScanPipelineEngine.getInstance().pause() };
     });
 
-    ipcMain.handle('media:scan-resume', async () => {
+    handle('media:scan-resume', async () => {
       return { success: ScanPipelineEngine.getInstance().resume() };
     });
 
-    ipcMain.handle('media:scan-cancel', async () => {
+    handle('media:scan-cancel', async () => {
       return { success: ScanPipelineEngine.getInstance().cancel() };
     });
 
-    ipcMain.handle('media:scan-status', async () => {
+    handle('media:scan-status', async () => {
       return ScanPipelineEngine.getInstance().getStatus();
     });
 
-    ipcMain.handle('media:scan-skip-file', async () => {
+    handle('media:scan-skip-file', async () => {
       return { success: ScanPipelineEngine.getInstance().skipCurrentFile() };
     });
 
-    ipcMain.handle('media:scan-force-rescan', async (_event, folderPath?: string) => {
-      return await ScanPipelineEngine.getInstance().forceRescan(folderPath);
+    handle('media:scan-force-rescan', async (_event, folderPath?: string) => {
+      return await ScanPipelineEngine.getInstance().rebuild((await this.profileRepository.getActive())!.id,'force',folderPath);
     });
 
-    ipcMain.handle('media:scan-rebuild-metadata', async (_event, folderPath?: string) => {
-      return await ScanPipelineEngine.getInstance().rebuildMetadata(folderPath);
+    handle('media:scan-rebuild-metadata', async (_event, folderPath?: string) => {
+      return await ScanPipelineEngine.getInstance().rebuild((await this.profileRepository.getActive())!.id,'metadata',folderPath);
     });
 
-    ipcMain.handle('media:scan-rebuild-thumbnails', async (_event, folderPath?: string) => {
-      return await ScanPipelineEngine.getInstance().rebuildThumbnails(folderPath);
+    handle('media:scan-rebuild-thumbnails', async (_event, folderPath?: string) => {
+      return await ScanPipelineEngine.getInstance().rebuild((await this.profileRepository.getActive())!.id,'thumbnails',folderPath);
     });
 
-    ipcMain.handle('media:scan-retry-failed', async () => {
-      return await ScanPipelineEngine.getInstance().retryFailed();
+    handle('media:scan-retry-failed', async () => {
+      return await ScanPipelineEngine.getInstance().retryFailed((await this.profileRepository.getActive())!.id);
     });
-    ipcMain.handle('folder:get-all', async () => {
+    handle('folder:get-all', async () => {
       try {
         const active = await this.profileRepository.getActive();
         if (!active) return [];
@@ -100,21 +120,29 @@ export class VideoController {
       }
     });
 
-    ipcMain.handle('folder:create', async (_event, payload: { path: string }) => {
+    handle('folder:create', async (_event, payload: { path: string }) => {
       console.info(`[VideoController] IPC folder:create — path: ${payload.path}`);
       try {
         const activeProfile = await this.profileRepository.getActive();
         if (!activeProfile) throw new Error('No active profile found');
 
-        const folderPath = payload.path;
+        const folderPath = await this.approvedFolder(payload.path);
         const folderName = path.basename(folderPath) || folderPath;
         let folder = await this.folderRepository.getByPath(activeProfile.id, folderPath);
         if (!folder) {
-          folder = await this.folderRepository.create({
-            profileId: activeProfile.id,
-            path: folderPath,
-            name: folderName
-          });
+          const study=describeProfile(activeProfile).kind==='study';
+          if(study){
+            const stat=await fs.promises.stat(folderPath);
+            if(!stat.isDirectory())throw Error('Invalid Study directory');
+            await fs.promises.access(folderPath,fs.constants.R_OK);
+          }
+          try {
+            folder=await this.folderRepository.create({profileId:activeProfile.id,path:folderPath,name:folderName},study);
+          }catch(error){
+            folder=await this.folderRepository.getByPath(activeProfile.id,folderPath);
+            if(!folder)throw error;
+          }
+          if(study)await studyPlaylists.apply(activeProfile.id,folder.id).catch(error=>console.warn('Retry Study playlist after scanning',error));
           console.info(`[VideoController]   ✓ Folder record created (id=${folder.id}) for profile ${activeProfile.name}: ${folderPath}`);
         } else {
           console.info(`[VideoController]   Folder already exists for profile ${activeProfile.name} (id=${folder.id})`);
@@ -127,7 +155,7 @@ export class VideoController {
       }
     });
 
-    ipcMain.handle('folder:delete', async (_event, payload: { id: string; forceCancelActiveScan?: boolean } | string) => {
+    handle('folder:delete', async (_event, payload: { id: string; forceCancelActiveScan?: boolean } | string) => {
       const folderId = typeof payload === 'string' ? payload : payload.id;
       const forceCancel = typeof payload === 'object' ? payload.forceCancelActiveScan : false;
       console.info(`[VideoController] IPC folder:delete — id=${folderId}, forceCancel=${forceCancel}`);
@@ -138,12 +166,12 @@ export class VideoController {
       );
     });
 
-    ipcMain.handle('folder:undo-delete', async (_event, id: string) => {
+    handle('folder:undo-delete', async (_event, id: string) => {
       console.info(`[VideoController] IPC folder:undo-delete — id=${id}`);
-      return await SafeLibraryRemovalService.getInstance().undoRemoveFolder(id);
+      return await SafeLibraryRemovalService.getInstance().undoRemoveFolder(id,this.watcherService);
     });
 
-    ipcMain.handle('folder:toggle-watcher', async (_event, payload: { id: string; enabled: boolean }) => {
+    handle('folder:toggle-watcher', async (_event, payload: { id: string; enabled: boolean }) => {
       try {
         const { id, enabled } = payload;
         const folder = await this.folderRepository.getById(id);
@@ -152,7 +180,7 @@ export class VideoController {
           if (enabled) {
             await this.watcherService.startWatching(folder.profileId, folder.path);
           } else {
-            await this.watcherService.stopWatching(folder.path);
+            await this.watcherService.stopWatching(folder.path,folder.profileId);
           }
         }
         return { success: true };
@@ -162,7 +190,7 @@ export class VideoController {
       }
     });
 
-    ipcMain.handle('folder:rescan', async (_event, id: string) => {
+    handle('folder:rescan', async (_event, id: string) => {
       console.info(`[VideoController] IPC folder:rescan — id=${id}`);
       try {
         const folder = await this.folderRepository.getById(id);
@@ -174,16 +202,10 @@ export class VideoController {
         console.info(`[VideoController] Starting rescan for: ${folder.path}`);
         // Await the full scan so the IPC reply carries the real count
         // and the renderer can reload immediately without a fixed delay.
-        const result = await this.scannerService.scanFolder(folder.profileId, folder.path, (current, total, file) => {
-          ScannerService.broadcastProgress(mainWindow, current, total, file);
-        });
+        const result = await this.scannerService.scanFolder(folder.profileId, folder.path);
 
+        if(folder.watcherEnabled) await this.watcherService.startWatching(folder.profileId,folder.path);
         console.info(`[VideoController] Rescan completed — ${result.count} file(s) in catalog`);
-
-        // Notify the renderer that a scan has fully committed to the DB
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('scan:completed', { folderId: id, count: result.count });
-        }
 
         return { success: true, count: result.count };
       } catch (err) {
@@ -192,7 +214,7 @@ export class VideoController {
       }
     });
 
-    ipcMain.handle(IPC_CHANNELS.GET_LIBRARY, async () => {
+    handle(IPC_CHANNELS.GET_LIBRARY, async () => {
       const active = await this.profileRepository.getActive();
       console.info(`[VideoController] IPC media:get-library — fetching records for profile ${active?.id}`);
       const items = await this.videoRepository.getAll(active?.id);
@@ -200,7 +222,7 @@ export class VideoController {
       return items;
     });
 
-    ipcMain.handle(IPC_CHANNELS.SELECT_FOLDER, async () => {
+    handle(IPC_CHANNELS.SELECT_FOLDER, async () => {
       console.info(`[VideoController] IPC media:select-folder — opening directory picker`);
       const win = mainWindow || BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || undefined;
       const result = await dialog.showOpenDialog(win as BrowserWindow, {
@@ -213,10 +235,11 @@ export class VideoController {
         return null;
       }
       console.info(`[VideoController]   ✓ Directory selected: ${result.filePaths[0]}`);
+      this.pickedFolders.add(path.resolve(result.filePaths[0]));
       return result.filePaths[0];
     });
 
-    ipcMain.handle('media:validate-folder', async (_event, folderPath: string) => {
+    handle('media:validate-folder', async (_event, folderPath: string) => {
       try {
         if (!folderPath || typeof folderPath !== 'string') {
           return { valid: false, error: 'Invalid folder path provided.' };
@@ -224,6 +247,7 @@ export class VideoController {
         if (!path.isAbsolute(folderPath)) {
           return { valid: false, error: 'Please select a full absolute folder path (e.g. C:\\...) using the Electron desktop app.' };
         }
+        folderPath=await this.approvedFolder(folderPath);
         const stats = await fs.promises.stat(folderPath);
         if (!stats.isDirectory()) {
           return { valid: false, error: 'Selected path is not a valid directory.' };
@@ -236,26 +260,22 @@ export class VideoController {
       }
     });
 
-    ipcMain.handle(IPC_CHANNELS.SCAN_FOLDER, async (_event, folderPath: string) => {
+    handle(IPC_CHANNELS.SCAN_FOLDER, async (_event, folderPath: string) => {
       console.info(`[VideoController] IPC media:scan-folder — path: ${folderPath}`);
       try {
         const active = await this.profileRepository.getActive();
         if (!active) throw new Error('No active profile found');
 
         console.info(`[VideoController]   Starting filesystem watcher for: ${folderPath}`);
-        await this.watcherService.startWatching(active.id, folderPath);
+        folderPath=await this.approvedFolder(folderPath);
+        const registered=await this.folderRepository.getByPath(active.id,folderPath);
+        if(!registered)throw new Error('Register the folder in this profile before scanning');
+        if (registered.watcherEnabled) await this.watcherService.startWatching(active.id, folderPath);
 
         console.info(`[VideoController]   Launching full scan for: ${folderPath}`);
-        const result = await this.scannerService.scanFolder(active.id, folderPath, (current, total, file) => {
-          ScannerService.broadcastProgress(mainWindow, current, total, file);
-        });
+        const result = await this.scannerService.scanFolder(active.id, folderPath);
 
         console.info(`[VideoController]   ✓ Scan done — ${result.count} file(s) written to DB`);
-
-        // Notify renderer that scan completed and DB is up-to-date
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('scan:completed', { folderPath, count: result.count });
-        }
 
         return { success: true, count: result.count };
       } catch (err) {
@@ -264,45 +284,61 @@ export class VideoController {
       }
     });
 
-    ipcMain.handle(IPC_CHANNELS.GET_PROGRESS, async (_event, videoId: string) => {
+    handle('workspace:started',async (_event,id:string,duration:number)=>{
+      if(!Number.isFinite(duration)||duration<=0)return;
+      return this.playbackHistoryService.recordStart(await currentProfile(),id,duration);
+    });
+
+    handle(IPC_CHANNELS.GET_PROGRESS, async (_event, videoId: string) => {
       const active = await this.profileRepository.getActive();
       if (!active) return null;
       return this.playbackHistoryService.getProgress(active.id, videoId);
     });
 
-    ipcMain.handle(IPC_CHANNELS.SAVE_PROGRESS, async (_event, payload: { mediaItemId: string; currentTime: number; duration: number }) => {
+    handle(IPC_CHANNELS.SAVE_PROGRESS, async (_event, payload: { mediaItemId: string; currentTime: number; duration: number }) => {
       const { mediaItemId, currentTime, duration } = payload;
       const active = await this.profileRepository.getActive();
-      if (active) {
-        await this.playbackHistoryService.saveProgress(active.id, mediaItemId, currentTime, duration);
-      }
-      return { success: true };
+      const progress=active && await this.playbackHistoryService.saveProgress(active.id,mediaItemId,currentTime,duration);
+      return {success:Boolean(progress),progress};
     });
 
-    ipcMain.handle('media:toggle-favorite', async (_event, videoId: string) => {
+    handle('media:toggle-favorite', async (_event, videoId: string) => {
       const active = await this.profileRepository.getActive();
       if (!active) return false;
       return this.videoRepository.toggleFavorite(active.id, videoId);
     });
 
-    ipcMain.handle('media:get-favorites', async () => {
+    handle('media:get-favorites', async () => {
       const active = await this.profileRepository.getActive();
       if (!active) return [];
       return this.videoRepository.getFavorites(active.id);
     });
 
-    ipcMain.handle('playlist:create', async (_event, { name, description }) => {
+    handle('folder:create-playlist', async (_event,id:string)=>{
+      const profile=await this.profileRepository.getActive();
+      if(!profile)throw Error('Select Study');
+      return studyPlaylists.apply(profile.id,id,'create');
+    });
+    handle('playlist:source',async (_event,{playlistId,action}:{playlistId:string;action:'enable'|'disable'|'reset'})=>{
+      if(!['enable','disable','reset'].includes(action))throw Error('Invalid playlist action');
+      const profile=await this.profileRepository.getActive();
+      if(!profile)throw Error('Select Study');
+      const link=await prisma.studySource.findUniqueOrThrow({where:{playlistId}});
+      return studyPlaylists.apply(profile.id,link.folderId,action,playlistId);
+    });
+    handle('playlist:create', async (_event, { name, description }) => {
       const active = await this.profileRepository.getActive();
       if (!active) return null;
       return this.playlistRepository.create(active.id, name, description);
     });
 
-    ipcMain.handle('playlist:get-all', async () => {
+    handle('playlist:get-all', async () => {
       const active = await this.profileRepository.getActive();
       if (!active) return [];
       const playlists = await this.playlistRepository.getAll(active.id);
       let anyUpdated = false;
       for (const p of playlists) {
+        if (p.studySource) continue;
         if (p.videos) {
           for (const pv of p.videos) {
             if (pv.video) {
@@ -322,9 +358,9 @@ export class VideoController {
       return playlists;
     });
 
-    ipcMain.handle('playlist:get-by-id', async (_event, id: string) => {
+    handle('playlist:get-by-id', async (_event, id: string) => {
       const playlist = await this.playlistRepository.getById(id);
-      if (playlist && playlist.videos) {
+      if (playlist && !playlist.studySource && playlist.videos) {
         let anyUpdated = false;
         for (const pv of playlist.videos) {
           if (pv.video) {
@@ -343,39 +379,39 @@ export class VideoController {
       return playlist;
     });
 
-    ipcMain.handle('playlist:add-video', async (_event, { playlistId, videoId }) => {
+    handle('playlist:add-video', async (_event, { playlistId, videoId }) => {
       return this.playlistRepository.addVideo(playlistId, videoId);
     });
 
-    ipcMain.handle('playlist:remove-video', async (_event, { playlistId, videoId }) => {
+    handle('playlist:remove-video', async (_event, { playlistId, videoId }) => {
       return this.playlistRepository.removeVideo(playlistId, videoId);
     });
 
-    ipcMain.handle('playlist:rename', async (_event, { id, name, description }) => {
+    handle('playlist:rename', async (_event, { id, name, description }) => {
       return this.playlistRepository.update(id, name, description);
     });
 
-    ipcMain.handle('playlist:delete', async (_event, id: string) => {
+    handle('playlist:delete', async (_event, id: string) => {
       return this.playlistRepository.delete(id);
     });
 
-    ipcMain.handle('playlist:duplicate', async (_event, id: string) => {
+    handle('playlist:duplicate', async (_event, id: string) => {
       return this.playlistRepository.duplicate(id);
     });
 
-    ipcMain.handle('playlist:toggle-pin', async (_event, id: string) => {
+    handle('playlist:toggle-pin', async (_event, id: string) => {
       return this.playlistRepository.togglePin(id);
     });
 
-    ipcMain.handle('playlist:toggle-favorite', async (_event, id: string) => {
+    handle('playlist:toggle-favorite', async (_event, id: string) => {
       return this.playlistRepository.toggleFavorite(id);
     });
 
-    ipcMain.handle('playlist:update-order', async (_event, { playlistId, videoOrders }) => {
+    handle('playlist:update-order', async (_event, { playlistId, videoOrders }) => {
       return this.playlistRepository.updateVideosOrder(playlistId, videoOrders);
     });
 
-    ipcMain.handle('playlist:export', async (_event, id: string) => {
+    handle('playlist:export', async (_event, id: string) => {
       if (!mainWindow) return { success: false, error: 'No active window' };
       const playlist = await this.playlistRepository.getById(id);
       if (!playlist) return { success: false, error: 'Playlist not found' };
@@ -398,11 +434,12 @@ export class VideoController {
         })),
       };
 
+      if(path.extname(result.filePath).toLowerCase()!=='.json')throw new Error('Use a .json file');
       await fs.promises.writeFile(result.filePath, JSON.stringify(exportData, null, 2), 'utf-8');
       return { success: true };
     });
 
-    ipcMain.handle('playlist:import', async () => {
+    handle('playlist:import', async () => {
       if (!mainWindow) return { success: false, error: 'No active window' };
       const result = await dialog.showOpenDialog(mainWindow, {
         title: 'Import Playlist',
@@ -419,11 +456,13 @@ export class VideoController {
         videos: { filePath: string; title: string; order: number }[];
       };
 
+      const active = await this.profileRepository.getActive();
+      if (!active) return {success:false};
       let importName = importData.name;
       let exists = true;
       let suffix = 1;
       while (exists) {
-        const lists = await this.playlistRepository.getAll();
+        const lists = await this.playlistRepository.getAll(active.id);
         const match = lists.find(l => l.name === importName);
         if (!match) {
           exists = false;
@@ -433,54 +472,49 @@ export class VideoController {
         }
       }
 
-      const active = await this.profileRepository.getActive();
-      if (!active) return { success: false, error: 'No active profile' };
-
       const playlist = await this.playlistRepository.create(active.id, importName, importData.description);
       const allVideos = await this.videoRepository.getAll(active.id);
 
-      const importPromises = importData.videos.map(async (v: { filePath: string }) => {
+      for (const v of importData.videos.sort((a,b)=>a.order-b.order)) {
         const localVideo = allVideos.find((lv) => lv.filePath === v.filePath);
         if (localVideo) {
           await this.playlistRepository.addVideo(playlist.id, localVideo.id);
         }
-      });
-
-      await Promise.all(importPromises);
+      }
       return { success: true, playlistId: playlist.id };
     });
 
-    ipcMain.handle('tag:get-all', async () => {
+    handle('tag:get-all', async () => {
       const active = await this.profileRepository.getActive();
       if (!active) return [];
       return this.tagRepository.getAll(active.id);
     });
 
-    ipcMain.handle('tag:create', async (_event, name: string) => {
+    handle('tag:create', async (_event, name: string) => {
       const active = await this.profileRepository.getActive();
       if (!active) return null;
       return this.tagRepository.create(active.id, name);
     });
 
-    ipcMain.handle('tag:delete', async (_event, id: string) => {
+    handle('tag:delete', async (_event, id: string) => {
       return this.tagRepository.delete(id);
     });
 
-    ipcMain.handle('tag:link', async (_event, { videoId, tagId }) => {
+    handle('tag:link', async (_event, { videoId, tagId }) => {
       return this.tagRepository.tagVideo(videoId, tagId);
     });
 
-    ipcMain.handle('tag:unlink', async (_event, { videoId, tagId }) => {
+    handle('tag:unlink', async (_event, { videoId, tagId }) => {
       return this.tagRepository.untagVideo(videoId, tagId);
     });
 
-    ipcMain.handle('tag:bulk', async (_event, { videoIds, tagNames }) => {
+    handle('tag:bulk', async (_event, { videoIds, tagNames }) => {
       const active = await this.profileRepository.getActive();
       if (!active) return { success: false };
       return this.tagRepository.tagVideosBulk(active.id, videoIds, tagNames);
     });
 
-    ipcMain.handle('db:backup', async () => {
+    handle('db:backup', async () => {
       if (!mainWindow) return { success: false, error: 'No active window' };
       const result = await dialog.showSaveDialog(mainWindow, {
         title: 'Backup Database',
@@ -489,12 +523,11 @@ export class VideoController {
       });
       if (result.canceled || !result.filePath) return { success: false, canceled: true };
 
-      const dbPath = path.join(process.cwd(), 'prisma', 'dev.db');
-      await fs.promises.copyFile(dbPath, result.filePath);
+      snapshot(databaseFile,result.filePath);
       return { success: true };
     });
 
-    ipcMain.handle('db:restore', async () => {
+    handle('db:restore', async () => {
       if (!mainWindow) return { success: false, error: 'No active window' };
       const result = await dialog.showOpenDialog(mainWindow, {
         title: 'Restore Database Backup',
@@ -503,12 +536,16 @@ export class VideoController {
       });
       if (result.canceled || result.filePaths.length === 0) return { success: false, canceled: true };
 
-      const dbPath = path.join(process.cwd(), 'prisma', 'dev.db');
-      await fs.promises.copyFile(result.filePaths[0], dbPath);
+      await ScanPipelineEngine.getInstance().cancelAndWait();
+      await this.watcherService.stopAll();
+      await prisma.$disconnect();
+      try { restoreStorage(databaseFile,result.filePaths[0],schemaFile); }
+      finally { await prisma.$connect(); await this.watcherService.restore(); }
+      mainWindow.reload();
       return { success: true };
     });
 
-    ipcMain.handle('playlist:add-videos', async (_event, { playlistId, videoIds }: { playlistId: string; videoIds: string[] }) => {
+    handle('playlist:add-videos', async (_event, { playlistId, videoIds }: { playlistId: string; videoIds: string[] }) => {
       try {
         for (const videoId of videoIds) {
           const exists = await prisma.playlistVideo.findUnique({
@@ -530,7 +567,7 @@ export class VideoController {
       }
     });
 
-    ipcMain.handle('media:select-files', async () => {
+    handle('media:select-files', async () => {
       try {
         const win = mainWindow || BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0] || undefined;
         const result = await dialog.showOpenDialog(win as BrowserWindow, {
@@ -545,20 +582,22 @@ export class VideoController {
         if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
           return null;
         }
-        return result.filePaths;
+        for(const file of result.filePaths) if(isMedia(file))this.pickedFiles.add(file);
+        return result.filePaths.filter(isMedia);
       } catch (err) {
         console.error('[VideoController] media:select-files FAILED:', err);
         return null;
       }
     });
 
-    ipcMain.handle('media:import-file-records', async (_event, filePaths: string[]) => {
+    handle('media:import-file-records', async (_event, filePaths: string[]) => {
       try {
         const active = await this.profileRepository.getActive();
         if (!active) throw new Error('No active profile found');
         
         const importedVideos = [];
         for (const filePath of filePaths) {
+          if(!this.pickedFiles.has(filePath)||!isMedia(filePath))continue;
           try {
             const stats = await fs.promises.stat(filePath);
             const filename = path.basename(filePath);
@@ -568,11 +607,17 @@ export class VideoController {
             const meta = await this.metadataService.extractMetadata(filePath);
             
             const mediaType = MediaClassifier.classify(filePath, {
+              title: meta?.tagTitle || title,
               duration: meta?.duration,
               artist: meta?.artist,
               album: meta?.album,
               genre: meta?.genre,
             });
+            const existing = await prisma.video.findUnique({
+              where: { profileId_filePath: { profileId: active.id, filePath } },
+              select: { isManualType: true, mediaType: true },
+            });
+            const resolvedType = existing?.isManualType ? existing.mediaType : mediaType;
 
             const video = await prisma.video.upsert({
               where: {
@@ -580,7 +625,7 @@ export class VideoController {
               },
               update: {
                 title: meta?.tagTitle || title,
-                mediaType,
+                mediaType: resolvedType,
                 artist: meta?.artist || null,
                 album: meta?.album || null,
                 genre: meta?.genre || null,
@@ -622,200 +667,219 @@ export class VideoController {
       }
     });
 
-    ipcMain.handle('media:verify-files', async (_event, videoIds: string[]) => {
+    handle('media:verify-files', async (_event, videoIds: string[]) => {
       try {
         const status: Record<string, boolean> = {};
-        const videos = await prisma.video.findMany({
-          where: { id: { in: videoIds } }
-        });
-        for (const v of videos) {
-          status[v.id] = fs.existsSync(v.filePath);
-        }
-        return status;
+        const active=await this.profileRepository.getActive();
+        if(!active || !Array.isArray(videoIds))return status;
+        return availability(active.id,videoIds);
       } catch (err) {
         console.error('[VideoController] media:verify-files FAILED:', err);
         return {};
       }
     });
 
-    ipcMain.handle('app:reset', async () => {
-      console.info('[VideoController] app:reset — wiping entire database...');
-      await prisma.$transaction([
-        prisma.watchHistory.deleteMany({}),
-        prisma.favorite.deleteMany({}),
-        prisma.playlistVideo.deleteMany({}),
-        prisma.playlist.deleteMany({}),
-        prisma.videoTag.deleteMany({}),
-        prisma.tag.deleteMany({}),
-        prisma.video.deleteMany({}),
-        prisma.folder.deleteMany({}),
-      ]);
-      console.info('[VideoController] app:reset — database fully cleared');
+    handle('app:reset', async () => {
+      backupBeforeChange(databaseFile);
+      const active = await this.profileRepository.getActive();
+      await prisma.$transaction([prisma.settings.deleteMany({where:{id:'global_settings'}}),
+        prisma.settings.create({data:{activeProfileId:active?.id}})]);
       return { success: true };
     });
 
     // ==========================================
     // Phase 6 Intelligence IPC Handlers
     // ==========================================
-    ipcMain.handle('duplicates:scan', async () => {
+    handle('duplicates:scan', async () => {
       const active = await this.profileRepository.getActive();
       return duplicateDetectorService.scanDuplicates(active?.id);
     });
 
-    ipcMain.handle('duplicates:get', async () => {
+    handle('duplicates:get', async () => {
       const active = await this.profileRepository.getActive();
       return duplicateDetectorService.scanDuplicates(active?.id);
     });
 
-    ipcMain.handle('duplicates:action', async (_event, payload) => {
+    handle('duplicates:action', async (_event, payload) => {
       return duplicateDetectorService.resolveDuplicateAction(payload);
     });
 
-    ipcMain.handle('collections:get-auto', async () => {
+    handle('collections:get-auto', async () => {
       const active = await this.profileRepository.getActive();
-      return autoCollectionsService.getAutoCollections(active?.id);
+      if(!active)return [];
+      return autoCollectionsService.getAutoCollections(active.id,describeProfile(active).kind);
     });
 
-    ipcMain.handle('course:get-all', async () => {
+    handle('course:get-all', async () => {
       const active = await this.profileRepository.getActive();
-      return courseDetectorService.getCourses(active?.id);
+      return active&&describeProfile(active).kind==='study'?courseDetectorService.getCourses(active.id):[];
     });
 
-    ipcMain.handle('folder-health:check-all', async () => {
+    handle('folder-health:check-all', async () => {
       const active = await this.profileRepository.getActive();
       return folderHealthService.checkFolderHealth(active?.id);
     });
 
-    ipcMain.handle('folder-health:relocate', async (_event, payload: { folderId: string; newFolderPath: string }) => {
-      return folderHealthService.relocateFolder(payload.folderId, payload.newFolderPath);
+    handle('folder-health:relocate', async (_event, payload: { folderId: string; newFolderPath: string }) => {
+      return folderHealthService.relocateFolder(payload.folderId, await this.approvedFolder(payload.newFolderPath));
     });
 
-    ipcMain.handle('missing-files:scan', async () => {
+    handle('missing-files:scan', async () => {
       const active = await this.profileRepository.getActive();
       return missingFileRecoveryService.scanMissingFiles(active?.id);
     });
 
-    ipcMain.handle('missing-files:relink', async (_event, payload: { videoId: string; newFilePath: string }) => {
+    handle('missing-files:relink', async (_event, payload: { videoId: string; newFilePath: string }) => {
+      const profile=await this.profileRepository.getActive();
+      if(!isMedia(payload.newFilePath)||(!this.pickedFiles.has(payload.newFilePath)&&!profile?.folders.some(f=>{
+        const relative=path.relative(f.path,payload.newFilePath);
+        return !relative.startsWith('..')&&!path.isAbsolute(relative);
+      })))throw new Error('Choose a file in the library');
       return missingFileRecoveryService.relinkMissingFile(payload);
     });
 
-    ipcMain.handle('health-scanner:diagnose', async () => {
+    handle('health-scanner:diagnose', async () => {
       const active = await this.profileRepository.getActive();
       return libraryHealthScannerService.runHealthDiagnostics(active?.id);
     });
 
-    ipcMain.handle('health-scanner:repair', async (_event, payload: { issueIds: string[]; action: string }) => {
-      return libraryHealthScannerService.executeRepairAction(payload);
+    handle('health-scanner:repair', async (_event, payload: { issueIds: string[]; action: string }) => {
+      return libraryHealthScannerService.executeRepairAction(await currentProfile(),payload);
     });
 
-    ipcMain.handle('analytics:get-library-dashboard', async () => {
+    handle('analytics:get-library-dashboard', async () => {
       const active = await this.profileRepository.getActive();
-      return libraryAnalyticsService.getDashboardAnalytics(active?.id);
+      if(!active)throw Error('Select a profile');
+      return libraryAnalyticsService.getDashboardAnalytics(active.id,describeProfile(active).kind);
     });
 
-    ipcMain.handle('playback:notify-state', async (_event, payload: { isPlaying: boolean }) => {
-      ScanPipelineEngine.getInstance().setPlaybackActive(payload.isPlaying);
+    handle('playback:notify-state', async (_event, payload: { isPlaying: boolean }) => {
+      ThumbnailService.setPlaybackActive(Boolean(payload.isPlaying));
       return { success: true };
     });
 
-    ipcMain.handle('devhub:get-data', async () => {
+    handle('devhub:get-data', async () => {
       return this.devHubLogger.getFullDeveloperHubData();
     });
 
-    ipcMain.handle('devhub:log-change', async (_event, payload: any) => {
-      return this.devHubLogger.logChange(payload);
+    handle('devhub:log-change', async (_event, payload: unknown) => {
+      return this.devHubLogger.logChange(payload as Parameters<DeveloperHubAutoLoggerService['logChange']>[0]);
     });
 
-    ipcMain.handle('devhub:rebuild-docs', async () => {
+    handle('devhub:rebuild-docs', async () => {
       return this.devHubLogger.rebuildDocs();
     });
 
     // Phase 7 Universal Search IPC Handlers
-    ipcMain.handle('search:universal-query', async (_event, query: string) => {
+    handle('search:universal-query', async (_event, query: string) => {
       const active = await this.profileRepository.getActive();
-      return universalSearchService.executeSearch(query, active?.id);
+      if(!active)throw Error('Select a profile');
+      return searchIndex(active.id,catalogRevision()).executeSearch(query, active.id,describeProfile(active).kind);
     });
 
-    ipcMain.handle('search:get-suggestions', async (_event, prefix: string) => {
-      return universalSearchService.getAutocompleteSuggestions(prefix);
+    handle('search:get-suggestions', async (_event, prefix: string) => {
+      const id=await currentProfile();
+      return searchIndex(id,catalogRevision()).suggestions(prefix,id);
     });
 
-    ipcMain.handle('search:get-history', async () => {
-      return searchHistoryAnalyticsService.getSearchHistory();
+    handle('search:get-history', async () => {
+      return (await searchForProfile()).getSearchHistory();
     });
 
-    ipcMain.handle('search:add-history', async (_event, payload: { query: string; count?: number; latencyMs?: number }) => {
-      return searchHistoryAnalyticsService.addSearchQuery(payload.query, payload.count, payload.latencyMs);
+    handle('search:add-history', async (_event, payload: { query: string; count?: number; latencyMs?: number }) => {
+      return (await searchForProfile()).addSearchQuery(payload.query, payload.count, payload.latencyMs);
     });
 
-    ipcMain.handle('search:pin-query', async (_event, payload: { id: string; isPinned: boolean }) => {
-      return searchHistoryAnalyticsService.pinQuery(payload.id, payload.isPinned);
+    handle('search:pin-query', async (_event, payload: { id: string; isPinned: boolean }) => {
+      return (await searchForProfile()).pinQuery(payload.id, payload.isPinned);
     });
 
-    ipcMain.handle('search:delete-history', async (_event, id: string) => {
-      return searchHistoryAnalyticsService.deleteSearchItem(id);
+    handle('search:delete-history', async (_event, id: string) => {
+      return (await searchForProfile()).deleteSearchItem(id);
     });
 
-    ipcMain.handle('search:clear-history', async () => {
-      return searchHistoryAnalyticsService.clearSearchHistory();
+    handle('search:clear-history', async () => {
+      return (await searchForProfile()).clearSearchHistory();
     });
 
-    ipcMain.handle('search:export-history', async () => {
-      return searchHistoryAnalyticsService.exportSearchHistory();
+    handle('search:export-history', async () => {
+      return (await searchForProfile()).exportSearchHistory();
     });
 
-    ipcMain.handle('search:import-history', async (_event, jsonContent: string) => {
-      return searchHistoryAnalyticsService.importSearchHistory(jsonContent);
+    handle('search:import-history', async (_event, jsonContent: string) => {
+      return (await searchForProfile()).importSearchHistory(jsonContent);
     });
 
-    ipcMain.handle('search:get-analytics', async () => {
-      return searchHistoryAnalyticsService.getAnalytics();
+    handle('search:get-analytics', async () => {
+      return (await searchForProfile()).getAnalytics();
     });
 
-    ipcMain.handle('search:rebuild-index', async () => {
+    handle('search:rebuild-index', async () => {
       const active = await this.profileRepository.getActive();
-      return universalSearchService.buildSearchIndex(active?.id);
+      if(!active)throw Error('Select a profile');
+      return searchIndex(active.id,catalogRevision()).buildSearchIndex(active.id,describeProfile(active).kind);
     });
 
-    // Phase 8 Professional Player IPC Handlers
-    ipcMain.handle('player:get-bookmarks', async (_event, videoId?: string) => {
-      return playerNotesBookmarksService.getBookmarks(videoId);
+    const ownedRecords=async <T extends {videoId:string}>(records:T[])=>{
+      if(!records.length)return [];
+      const profileId=await currentProfile();
+      const ids=new Set((await prisma.video.findMany({where:{profileId},select:{id:true}})).map(v=>v.id));
+      return records.filter(r=>ids.has(r.videoId));
+    };
+    handle('player:edit-bookmark',async(_event,id:string,title:string,description:string)=>{
+      const saved=playerNotesBookmarksService.getBookmarks().find(b=>b.id===id);
+      if(!saved)throw Error('Unknown bookmark');
+      await ownedVideo(saved.videoId);
+      return playerNotesBookmarksService.editBookmark(id,title,description);
     });
 
-    ipcMain.handle('player:add-bookmark', async (_event, record: any) => {
-      return playerNotesBookmarksService.addBookmark(record);
+    handle('player:get-bookmarks', async (_event, videoId?: string) => {
+      return ownedRecords(playerNotesBookmarksService.getBookmarks(videoId));
     });
 
-    ipcMain.handle('player:delete-bookmark', async (_event, id: string) => {
+    handle('player:add-bookmark', async (_event, record: NewBookmark) => {
+      const v=await ownedVideo(record.videoId); return playerNotesBookmarksService.addBookmark({...record,profileId:v.profileId});
+    });
+
+    handle('player:delete-bookmark', async (_event, id: string) => {
+      const old=playerNotesBookmarksService.getBookmarks().find(n=>n.id===id);
+      if(!old)return false;
+      await ownedVideo(old.videoId);
       return playerNotesBookmarksService.deleteBookmark(id);
     });
 
-    ipcMain.handle('player:get-notes', async (_event, videoId?: string) => {
-      return playerNotesBookmarksService.getNotes(videoId);
+    handle('player:get-notes', async (_event, videoId?: string) => {
+      return ownedRecords(playerNotesBookmarksService.getNotes(videoId));
     });
 
-    ipcMain.handle('player:add-note', async (_event, record: any) => {
-      return playerNotesBookmarksService.addNote(record);
+    handle('player:add-note', async (_event, record: NewNote) => {
+      const v=await ownedVideo(record.videoId); return playerNotesBookmarksService.addNote({...record,profileId:v.profileId});
     });
 
-    ipcMain.handle('player:update-note', async (_event, payload: { id: string; updates: any }) => {
-      return playerNotesBookmarksService.updateNote(payload.id, payload.updates);
+    handle('player:update-note', async (_event, payload: { id: string; updates: NoteUpdate }) => {
+      const old=playerNotesBookmarksService.getNotes().find(n=>n.id===payload.id);
+      if(!old)return null;
+      const v=await ownedVideo(old.videoId);
+      return playerNotesBookmarksService.updateNote(payload.id,{...payload.updates,id:old.id,videoId:v.id,profileId:v.profileId} as NoteUpdate);
     });
 
-    ipcMain.handle('player:delete-note', async (_event, id: string) => {
+    handle('player:delete-note', async (_event, id: string) => {
+      const old=playerNotesBookmarksService.getNotes().find(n=>n.id===id);
+      if(!old)return false;
+      await ownedVideo(old.videoId);
       return playerNotesBookmarksService.deleteNote(id);
     });
 
-    ipcMain.handle('player:get-video-settings', async (_event, videoId: string) => {
-      return playerNotesBookmarksService.getVideoSettings(videoId);
+    handle('player:get-video-settings', async (_event, videoId: string) => {
+      await ownedVideo(videoId); return playerNotesBookmarksService.getVideoSettings(videoId);
     });
 
-    ipcMain.handle('player:save-video-settings', async (_event, payload: { videoId: string; settings: any }) => {
-      return playerNotesBookmarksService.saveVideoSettings(payload.videoId, payload.settings);
+    handle('player:save-video-settings', async (_event, payload: VideoSettingsUpdate) => {
+      await ownedVideo(payload.videoId); return playerNotesBookmarksService.saveVideoSettings(payload.videoId, payload.settings);
     });
 
-    ipcMain.handle('player:save-screenshot', async (_event, payload: { videoId: string; dataUrl: string }) => {
-      return playerNotesBookmarksService.saveScreenshot(payload.videoId, payload.dataUrl);
+    handle('player:save-screenshot', async (_event, payload: { videoId: string; dataUrl: string }) => {
+      await ownedVideo(payload.videoId); return playerNotesBookmarksService.saveScreenshot(payload.videoId, payload.dataUrl);
     });
   }
 }

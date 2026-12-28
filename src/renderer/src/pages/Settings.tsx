@@ -1,3 +1,4 @@
+import {usePlayerStore} from '../stores/usePlayerStore';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Sliders, Info, Palette, FolderOpen, Play, Type, Download, Bell, Keyboard, Cpu,
@@ -25,6 +26,7 @@ import {
   saveProfileNavConfig,
   type ProfileNavigationConfig,
 } from '../config/profileConfig';
+import { APP_VERSION_INFO } from '../../../shared/version';
 import FeatureCenter from './FeatureCenter';
 
 // ─── Tab Definitions ──────────────────────────────────────────────────────────
@@ -76,7 +78,7 @@ const SETTINGS_GROUPS: SettingsGroup[] = [
   {
     title: 'DEVELOPER',
     items: [
-      { id: 'developer-hub', label: 'Developer Hub', icon: Sparkles, desc: 'Living notebook, release notes & roadmap', badge: 'v1.0' },
+      { id: 'developer-hub', label: 'Developer Hub', icon: Sparkles, desc: 'Living notebook, release notes & roadmap', badge: `v${APP_VERSION_INFO.version}` },
       { id: 'diagnostics', label: 'Diagnostics', icon: Terminal, desc: 'Process telemetry & event loop sampler' },
     ],
   },
@@ -184,21 +186,20 @@ const ABOUT_FEATURES = [
 ];
 
 const TECH_STACK_ITEMS = [
-  { name: 'Electron', version: '34.0.0', type: 'Runtime' },
-  { name: 'React', version: '18.3.1', type: 'UI Framework' },
-  { name: 'TypeScript', version: '5.7.3', type: 'Language' },
-  { name: 'Node.js', version: 'v22.12.0', type: 'Backend Runtime' },
-  { name: 'SQLite', version: '3.45.0', type: 'Database Engine' },
-  { name: 'Prisma ORM', version: '6.2.1', type: 'Data Layer' },
-  { name: 'FFmpeg', version: 'v6.1', type: 'Media Processing' },
-  { name: 'Electron Builder', version: 'v25.1.8', type: 'Packager' },
-  { name: 'Tailwind CSS', version: 'v4.0.0', type: 'Styling Engine' },
-  { name: 'Vite', version: 'v6.0.7', type: 'Bundler' },
-  { name: 'MediaInfo', version: 'v24.01', type: 'Metadata Parser' },
-  { name: 'Sharp', version: 'v0.33.5', type: 'Image Resizer' },
-  { name: 'Context Bridge API', version: 'v1.0', type: 'IPC Security' },
-  { name: 'IPC Architecture', version: 'v1.0', type: 'Process Messaging' },
-  { name: 'Hardware Video Decoding', version: 'D3D11 / NVDEC', type: 'GPU Engine' },
+  { name: 'Electron', version: APP_VERSION_INFO.electronVersion, type: 'Runtime' },
+  { name: 'React', version: APP_VERSION_INFO.reactVersion, type: 'UI Framework' },
+  { name: 'TypeScript', version: '5.7.2', type: 'Language' },
+  { name: 'Node.js', version: `v${APP_VERSION_INFO.nodeVersion}`, type: 'Backend Runtime' },
+  { name: 'SQLite', version: 'WAL Mode', type: 'Database Engine' },
+  { name: 'Prisma ORM', version: '6.1.0', type: 'Data Layer' },
+  { name: 'FFmpeg', version: 'Static Bundled', type: 'Media Processing' },
+  { name: 'Electron Builder', version: '24.13.3', type: 'Packager' },
+  { name: 'Tailwind CSS', version: '3.4.16', type: 'Styling Engine' },
+  { name: 'Vite', version: '5.4.11', type: 'Bundler' },
+  { name: 'Sharp', version: '0.35.6', type: 'Image Resizer' },
+  { name: 'Context Bridge API', version: 'Sandbox', type: 'IPC Security' },
+  { name: 'IPC Architecture', version: 'Owner-Validated', type: 'Process Messaging' },
+  { name: 'Compatibility Stream', version: 'FFmpeg fMP4', type: 'Fallback Engine' },
 ];
 
 // ─── Main Settings Component ──────────────────────────────────────────────────
@@ -220,12 +221,13 @@ export default function Settings() {
   const [resumePlayback, setResumePlayback] = useState(true);
   const [resumeThresholdSeconds, setResumeThresholdSeconds] = useState(10);
   const [hardwareAcceleration, setHardwareAcceleration] = useState(true);
-  const [autoPlayNext, setAutoPlayNext] = useState(false);
+  const [autoPlayNext, setAutoPlayNext] = useState(usePlayerStore.getState().autoPlayNext);
   const [defaultVolume, setDefaultVolume] = useState(100);
 
   // ── Background Playback settings state
   const [closeAction, setCloseAction] = useState<'ask' | 'tray' | 'exit'>(() => {
-    return (localStorage.getItem('localflix_close_action') as any) || 'ask';
+    const saved = localStorage.getItem('localflix_close_action');
+    return saved === 'tray' || saved === 'exit' ? saved : 'ask';
   });
   const [enableBackgroundPlayback, setEnableBackgroundPlayback] = useState<boolean>(() => {
     return localStorage.getItem('localflix_bg_playback') !== 'false';
@@ -268,14 +270,14 @@ export default function Settings() {
   // ── Load initial settings
   useEffect(() => {
     if (window.api?.getSettings) {
-      window.api.getSettings().then((s: any) => {
+      window.api.getSettings().then((s) => {
         if (s && typeof s.developerMode === 'boolean') setDeveloperMode(s.developerMode);
         if (s && typeof s.hardwareAcceleration === 'boolean') setHardwareAcceleration(s.hardwareAcceleration);
         if (s && typeof s.autoPlayNext === 'boolean') setAutoPlayNext(s.autoPlayNext);
       }).catch(() => {});
     }
 
-    const load = (key: string, setter: (v: any) => void, parser: (v: string) => any = (v) => v) => {
+    const load = <T,>(key: string, setter: (v: T) => void, parser: (v: string) => T) => {
       const val = localStorage.getItem(key);
       if (val !== null) setter(parser(val));
     };
@@ -291,12 +293,14 @@ export default function Settings() {
     load('localflix_notif_errors', setNotifyErrors, (v) => v !== 'false');
     load('localflix_notif_updates', setNotifyUpdates, (v) => v === 'true');
     load('localflix_toast_duration', setToastDuration, Number);
-    load('localflix_thumbnail_quality', setThumbnailQuality, (v) => v as any);
+    load('localflix_thumbnail_quality', setThumbnailQuality, (v): 'low' | 'medium' | 'high' =>
+      v === 'low' || v === 'high' ? v : 'medium'
+    );
     load('localflix_max_cache_mb', setMaxCacheSizeMb, Number);
     load('localflix_preload_thumbnails', setPreloadThumbnails, (v) => v !== 'false');
     load('localflix_default_volume', setDefaultVolume, Number);
     load('localflix_hardware_accel', setHardwareAcceleration, (v) => v !== 'false');
-    load('localflix_auto_play_next', setAutoPlayNext, (v) => v === 'true');
+
 
     fetchProfiles();
     fetchActiveProfile();
@@ -330,11 +334,13 @@ export default function Settings() {
     try {
       resetAppearance();
       if (window.api?.resetApplication) await window.api.resetApplication();
-      localStorage.clear();
+      for (const key of Object.keys(localStorage)) {
+        if (/^(localflix_(appearance|theme|close_action|accent|volume)|dont_show_quick_start|onboarding_)/i.test(key)) localStorage.removeItem(key);
+      }
       setShowResetModal(false);
       addToast('Settings restored to factory defaults. Restart recommended.', 'success');
     } catch {
-      addToast('Reset completed (some IPC steps may have failed).', 'info');
+      addToast('Reset failed. Your library was preserved.', 'error');
     } finally {
       setIsResetting(false);
       setShowResetModal(false);
@@ -361,7 +367,7 @@ export default function Settings() {
 
   const handleBackupDatabase = async () => {
     try {
-      if (window.api?.backupDatabase) await window.api.backupDatabase();
+      if (!(await window.api.backupDatabase()).success) return;
       addToast('Database backup created successfully.', 'success');
     } catch {
       addToast('Backup failed. Check file permissions.', 'error');
@@ -370,7 +376,7 @@ export default function Settings() {
 
   const handleRestoreDatabase = async () => {
     try {
-      if (window.api?.restoreDatabase) await window.api.restoreDatabase();
+      if (!(await window.api.restoreDatabase()).success) return;
       addToast('Database restored. Please restart LocalFlix.', 'success');
     } catch {
       addToast('Restore failed or was cancelled.', 'error');
@@ -972,7 +978,7 @@ export default function Settings() {
                   <SettingRow label="Auto-Play Next" desc="Automatically play the next video in a folder or playlist after finishing.">
                     <Toggle
                       value={autoPlayNext}
-                      onChange={(val) => { setAutoPlayNext(val); save('localflix_auto_play_next', val); if (window.api?.updateSettings) window.api.updateSettings({ autoPlayNext: val }).catch(() => {}); }}
+                      onChange={(val) => { setAutoPlayNext(val);usePlayerStore.getState().setAutoPlayNext(val); if (window.api?.updateSettings) window.api.updateSettings({ autoPlayNext: val }).catch(() => {}); }}
                     />
                   </SettingRow>
                 </SectionCard>
@@ -1311,14 +1317,14 @@ export default function Settings() {
                         <div className="flex items-center gap-2">
                           <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">LOCALFLIX ENTERPRISE</h2>
                           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-accent-subtle text-accent border border-accent-subtle">
-                            v1.0.0
+                            v{APP_VERSION_INFO.version}
                           </span>
                         </div>
                         <p className="text-xs sm:text-sm text-zinc-400 mt-1">High-Performance Offline Desktop Media Center</p>
                         <div className="flex flex-wrap items-center gap-3 mt-2 text-xs text-zinc-400 font-mono">
-                          <span>Build 2026.07.23-ENT</span>
+                          <span>Build {APP_VERSION_INFO.buildNumber}</span>
                           <span>•</span>
-                          <span>Release: July 2026</span>
+                          <span>Release: {APP_VERSION_INFO.releaseDate}</span>
                           <span>•</span>
                           <span className="text-zinc-300 font-semibold">Developer: Amit Pal</span>
                         </div>
@@ -1363,17 +1369,15 @@ export default function Settings() {
                 <SectionCard title="SYSTEM INFORMATION">
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3 py-2 text-xs">
                     {[
-                      { label: 'Current Version', val: 'v1.0.0 Enterprise' },
-                      { label: 'Application Build', val: 'build-2026.07.23-release' },
-                      { label: 'Database Version', val: 'SQLite 3.45.0 (WAL Mode)' },
-                      { label: 'Electron Version', val: '34.0.0 (x64)' },
-                      { label: 'Node Core Version', val: 'v22.12.0 LTS' },
-                      { label: 'Chrome Engine', val: '132.0.6834.83' },
-                      { label: 'FFmpeg Core', val: 'v6.1 (Hardware Encoder)' },
-                      { label: 'Operating System', val: 'Windows 11 x64' },
+                      { label: 'Current Version', val: `v${APP_VERSION_INFO.version}` },
+                      { label: 'Application Build', val: `build-${APP_VERSION_INFO.buildNumber}` },
+                      { label: 'Database Engine', val: APP_VERSION_INFO.databaseEngine },
+                      { label: 'Electron Version', val: `${APP_VERSION_INFO.electronVersion} (x64)` },
+                      { label: 'Node Core Version', val: `v${APP_VERSION_INFO.nodeVersion} LTS` },
+                      { label: 'FFmpeg Core', val: 'Static Bundled (Compat Fallback)' },
+                      { label: 'Operating System', val: 'Windows x64' },
                       { label: 'Architecture', val: 'x86_64 / x64' },
-                      { label: 'GPU Renderer', val: 'Direct3D11 / NVDEC' },
-                      { label: 'Database Path', val: '%APPDATA%/LocalFlix/localflix.db' },
+                      { label: 'Database File', val: '%APPDATA%/LocalFlix/database.db' },
                       { label: 'Library Targets', val: `${libraryFolders.length} Active Folders` },
                       { label: 'Thumbnail Cache', val: `${maxCacheSizeMb} MB Limit` },
                       { label: 'Total Storage Size', val: `${totalStorageGb} GB` },
@@ -1429,7 +1433,7 @@ export default function Settings() {
                   <span className="text-[10px] font-mono text-zinc-500 uppercase tracking-wider block font-bold">System Status</span>
                   <div className="flex items-center justify-between">
                     <span className="text-zinc-400">App Version</span>
-                    <span className="font-mono text-white font-bold">v1.0.0</span>
+                    <span className="font-mono text-white font-bold">v{APP_VERSION_INFO.version}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-zinc-400">Database</span>
@@ -1573,7 +1577,7 @@ export default function Settings() {
             </div>
 
             <p className="text-xs text-zinc-300 leading-relaxed">
-              This will clear all LocalFlix settings, appearance preferences, localStorage data, and any cached configuration. Your media library database and watch history will <strong className="text-white">not</strong> be deleted.
+              This will reset LocalFlix settings and appearance preferences. Your media library database and watch history will <strong className="text-white">not</strong> be deleted.
             </p>
 
             <div className="flex items-center justify-end gap-3 pt-3 border-t border-white/10">

@@ -66,16 +66,13 @@ export class StatisticsService {
       const hist = Array.isArray(v.watchHistory) ? v.watchHistory[0] : v.watchHistory;
       if (hist) {
         const pos = hist.lastPosition || 0;
-        const dur = hist.duration || v.duration || 0;
-        const pct = dur > 0 ? (pos / dur) * 100 : 0;
-        const remaining = dur > 0 ? dur - pos : 999999;
-        const isCompleted = dur > 0 && (pct >= 95 || remaining <= 60);
+        const isCompleted = Boolean(hist.completed);
 
         totalWatchedSeconds += pos;
 
         if (isCompleted) {
           completedVideos++;
-        } else if (pos > 5) {
+        } else if (pos > 0) {
           continueWatchingCount++;
         } else {
           unwatchedVideos++;

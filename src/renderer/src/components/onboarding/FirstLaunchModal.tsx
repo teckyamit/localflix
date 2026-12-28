@@ -1,3 +1,4 @@
+import {scanDisplay} from '../../../../shared/scan-progress';
 import { useState } from 'react';
 import { Play, Sparkles, FolderPlus, Check, ArrowRight, ShieldCheck, Sun, Moon, Laptop, Volume2, Gauge, LayoutGrid, Trash2, Loader2, Info } from 'lucide-react';
 import { useOnboardingStore } from '../../stores/useOnboardingStore';
@@ -230,17 +231,17 @@ export default function FirstLaunchModal() {
                 <div className="flex items-center justify-between text-xs text-zinc-300">
                   <span className="flex items-center gap-2">
                     <Loader2 className="w-3.5 h-3.5 text-red-500 animate-spin" />
-                    Scanning directory files...
+                    {scanDisplay(scanProgress).label}
                   </span>
                   <span className="font-mono text-zinc-400">
-                    {scanProgress.current} / {scanProgress.total}
+                    {scanDisplay(scanProgress).text}
                   </span>
                 </div>
                 <div className="h-1.5 bg-zinc-800 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-red-600 transition-all duration-300"
                     style={{
-                      width: `${scanProgress.total > 0 ? (scanProgress.current / scanProgress.total) * 100 : 30}%`,
+                      width: `${scanDisplay(scanProgress).percent??0}%`,
                     }}
                   />
                 </div>

@@ -26,6 +26,7 @@ export const ProfileManagementModal: React.FC<ProfileManagementModalProps> = ({ 
 
   // Form fields
   const [name, setName] = useState('');
+  const [kind,setKind]=useState<'study'|'entertainment'>('study');
   const [avatar, setAvatar] = useState('📚');
   const [isDefault, setIsDefault] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +64,7 @@ export const ProfileManagementModal: React.FC<ProfileManagementModalProps> = ({ 
       setError('Profile name is required');
       return;
     }
-    const created = await createProfile(name.trim(), avatar, isDefault);
+    const created = await createProfile(name.trim(), avatar, isDefault,undefined,kind);
     if (created) {
       setMode('list');
     }
@@ -218,6 +219,7 @@ export const ProfileManagementModal: React.FC<ProfileManagementModalProps> = ({ 
           ) : (
             <form onSubmit={mode === 'create' ? handleCreateSubmit : handleEditSubmit} className="space-y-5">
               <div className="space-y-2">
+                {mode==='create'&&<label className="block text-white">Experience <select className="rounded bg-zinc-800 p-2" value={kind} onChange={e=>{const study=e.target.value==='study';setKind(study?'study':'entertainment');setAvatar(study?'📚':'🎬')}}><option value="study">Study</option><option value="entertainment">Entertainment</option></select></label>}
                 <label className="text-xs font-semibold text-zinc-300 uppercase tracking-wider">Profile Name</label>
                 <input
                   type="text"

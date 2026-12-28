@@ -6,7 +6,7 @@ export class VideoRepository {
   async getAll(profileId?: string) {
     const whereCondition = profileId ? { profileId } : {};
 
-    let videos = await prisma.video.findMany({
+    const videos = await prisma.video.findMany({
       where: whereCondition,
       orderBy: { createdAt: 'desc' },
       include: {
@@ -18,29 +18,6 @@ export class VideoRepository {
         },
       },
     });
-
-    // FAILSAFE AUTOMATIC RECOVERY:
-    // If profileId filter returns 0 videos BUT total videos in DB > 0, fetch all videos and relink!
-    if (videos.length === 0) {
-      const totalVideosInDb = await prisma.video.count();
-      if (totalVideosInDb > 0) {
-        console.warn(`[VideoRepository] profileId=${profileId} returned 0 videos, but database contains ${totalVideosInDb} total videos. Auto-relinking and returning library records...`);
-        if (profileId) {
-          await prisma.video.updateMany({
-            data: { profileId }
-          }).catch(() => {});
-        }
-
-        videos = await prisma.video.findMany({
-          orderBy: { createdAt: 'desc' },
-          include: {
-            favorites: true,
-            watchHistory: true,
-            tags: { include: { tag: true } },
-          },
-        });
-      }
-    }
 
     return videos;
   }
@@ -138,6 +115,7 @@ export class VideoRepository {
   }
 
   async toggleFavorite(profileId: string, videoId: string) {
+    if (!await prisma.video.findFirst({ where: { id: videoId, profileId } })) throw new Error("Video unavailable in active profile");
     const existing = await prisma.favorite.findUnique({
       where: {
         profileId_videoId: { profileId, videoId },

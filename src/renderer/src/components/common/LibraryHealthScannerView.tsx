@@ -1,8 +1,23 @@
 import React, { useState, useEffect } from 'react';
-import { Activity, ShieldCheck, AlertTriangle, RefreshCw, Wrench, Trash2, FolderSync } from 'lucide-react';
+import { Activity, ShieldCheck, AlertTriangle, RefreshCw, Wrench, FolderSync } from 'lucide-react';
+
+interface HealthIssueItem {
+  id: string;
+  severity: 'ERROR' | 'WARNING' | 'INFO' | string;
+  title: string;
+  description: string;
+  autoFixable?: boolean;
+}
+
+interface HealthReport {
+  overallHealthScore: number;
+  totalIssuesCount: number;
+  scannedAt: string | number;
+  issues: HealthIssueItem[];
+}
 
 export const LibraryHealthScannerView: React.FC = () => {
-  const [report, setReport] = useState<any>(null);
+  const [report, setReport] = useState<HealthReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [repairing, setRepairing] = useState(false);
 
@@ -28,7 +43,7 @@ export const LibraryHealthScannerView: React.FC = () => {
     if (!report || report.issues.length === 0) return;
     setRepairing(true);
     try {
-      const issueIds = report.issues.map((i: any) => i.id);
+      const issueIds = report.issues.map((i) => i.id);
       if (window.api?.executeHealthRepair) {
         await window.api.executeHealthRepair({ issueIds, action: 'repair_all' });
         await runDiagnostics();
@@ -136,7 +151,7 @@ export const LibraryHealthScannerView: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-2">
-            {report.issues.map((issue: any) => (
+            {report.issues.map((issue) => (
               <div
                 key={issue.id}
                 className="flex items-center justify-between p-3.5 rounded-xl bg-zinc-900/60 border border-white/5 text-xs hover:border-white/10 transition-all"

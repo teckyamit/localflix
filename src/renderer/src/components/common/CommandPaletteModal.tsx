@@ -30,8 +30,21 @@ export default function CommandPaletteModal({ isOpen: externalIsOpen, onClose: e
     else setInternalIsOpen(false);
   };
 
+  interface CommandPaletteItem {
+    id: string;
+    type: string;
+    title: string;
+    subtitle?: string;
+    actionPayload?: { route?: string; action?: string };
+  }
+  interface CommandSearchResponse {
+    totalResults?: number;
+    executionTimeMs?: number;
+    didYouMean?: string;
+    categories?: Record<string, CommandPaletteItem[]>;
+  }
   const [query, setQuery] = useState('');
-  const [searchResponse, setSearchResponse] = useState<any>(null);
+  const [searchResponse, setSearchResponse] = useState<CommandSearchResponse | null>(null);
   const [suggestions, setSuggestions] = useState<string[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
 
@@ -71,7 +84,7 @@ export default function CommandPaletteModal({ isOpen: externalIsOpen, onClose: e
     if (window.api?.universalSearch) {
       window.api.universalSearch(query).then((res) => {
         if (isMounted && res) {
-          setSearchResponse(res);
+          setSearchResponse(res as CommandSearchResponse);
           setSelectedIndex(0);
         }
       });
@@ -104,8 +117,13 @@ export default function CommandPaletteModal({ isOpen: externalIsOpen, onClose: e
     ];
   }, [searchResponse]);
 
-  const handleSelectItem = (item: any) => {
+  const handleSelectItem = (item: CommandPaletteItem | undefined) => {
     if (!item) return;
+    if (query.trim()) {
+      window.api?.addSearchHistory?.({
+        query: query.trim(), count: searchResponse?.totalResults, latencyMs: searchResponse?.executionTimeMs
+      }).catch(error => console.warn('Could not save command history', error));
+    }
 
     if (item.type === 'command') {
       if (item.actionPayload?.route) {
@@ -188,7 +206,7 @@ export default function CommandPaletteModal({ isOpen: externalIsOpen, onClose: e
                 <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
                 Did you mean:{' '}
                 <button
-                  onClick={() => setQuery(searchResponse.didYouMean)}
+                  onClick={() => setQuery(searchResponse.didYouMean ?? query)}
                   className="underline font-bold text-white hover:text-emerald-300"
                 >
                   {searchResponse.didYouMean}
@@ -215,7 +233,7 @@ export default function CommandPaletteModal({ isOpen: externalIsOpen, onClose: e
               <div>
                 <p className="text-sm font-bold text-white">Universal Search & Command Engine</p>
                 <p className="text-xs text-zinc-400 max-w-sm mt-1">
-                  Try searching for <span className="text-emerald-400 font-mono">"4K videos"</span>, <span className="text-emerald-400 font-mono">"Python"</span>, <span className="text-emerald-400 font-mono">"Open Settings"</span>, or <span className="text-emerald-400 font-mono">"Unwatched"</span>.
+                  Try searching for <span className="text-emerald-400 font-mono">&quot;4K videos&quot;</span>, <span className="text-emerald-400 font-mono">&quot;Python&quot;</span>, <span className="text-emerald-400 font-mono">&quot;Open Settings&quot;</span>, or <span className="text-emerald-400 font-mono">&quot;Unwatched&quot;</span>.
                 </p>
               </div>
             </div>

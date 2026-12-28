@@ -1,3 +1,4 @@
+import {scanDisplay} from '../../../../shared/scan-progress';
 import React from 'react';
 import { useMediaStore } from '../../stores/useMediaStore';
 import {
@@ -44,7 +45,7 @@ const ScanDashboardModalComponent: React.FC = () => {
   const dbWritesCount = scanProgress.dbWritesCount || 0;
   const currentFile = scanProgress.file || 'Idle';
 
-  const percent = videosFound > 0 ? Math.min(100, Math.round((metadataProcessed / videosFound) * 100)) : 0;
+  const display=scanDisplay(scanProgress);
   const speed = scanProgress.itemsPerMinute || 0;
   const workerStatus = scanProgress.workerStatus || { metadataActive: 0, metadataMax: 4, thumbnailActive: 0, thumbnailMax: 2 };
   const stallInfo = scanProgress.stallInfo;
@@ -88,7 +89,7 @@ const ScanDashboardModalComponent: React.FC = () => {
                     status
                   )}`}
                 >
-                  {status.replace('_', ' ')}
+                  {display.label}
                 </span>
               </div>
               <p className="text-xs text-zinc-400 mt-0.5">
@@ -143,8 +144,8 @@ const ScanDashboardModalComponent: React.FC = () => {
         <div className="p-6 rounded-2xl bg-white/[0.02] border border-white/5 mb-6">
           <div className="flex items-center justify-between mb-3">
             <div>
-              <span className="text-xs text-zinc-400 uppercase tracking-wider font-semibold">Indexing Progress</span>
-              <div className="text-2xl font-black font-mono text-white mt-0.5">{percent}%</div>
+              <span className="text-xs text-zinc-400 uppercase tracking-wider font-semibold">{display.text}</span>
+              <div className="text-2xl font-black font-mono text-white mt-0.5">{display.percentText}</div>
             </div>
 
             <div className="flex items-center gap-6 text-right font-mono">
@@ -160,7 +161,7 @@ const ScanDashboardModalComponent: React.FC = () => {
                 <div className="text-[10px] text-zinc-400 uppercase">Remaining ETA</div>
                 <div className="text-sm font-semibold text-rose-400 flex items-center gap-1 justify-end">
                   <Clock className="w-3.5 h-3.5" />
-                  {formatTime(scanProgress.estimatedRemainingMs)}
+                  {!display.thumbs&&scanProgress.estimatedRemainingMs?formatTime(scanProgress.estimatedRemainingMs):'—'}
                 </div>
               </div>
 
@@ -177,7 +178,7 @@ const ScanDashboardModalComponent: React.FC = () => {
           <div className="h-3 w-full bg-zinc-900 rounded-full overflow-hidden p-0.5 border border-white/5">
             <div
               className="h-full bg-gradient-to-r from-rose-600 via-rose-500 to-pink-500 rounded-full transition-all duration-300"
-              style={{ width: `${percent}%` }}
+              style={{ width: `${display.percent ?? 0}%` }}
             />
           </div>
         </div>
@@ -213,7 +214,7 @@ const ScanDashboardModalComponent: React.FC = () => {
               <ImageIcon className="w-4 h-4" />
               <span className="text-[10px] text-zinc-400 font-medium">Thumbnails</span>
             </div>
-            <div className="font-bold text-base text-zinc-100 font-mono">{thumbnailsGenerated.toLocaleString()}</div>
+            <div className="font-bold text-base text-zinc-100 font-mono">{thumbnailsGenerated.toLocaleString()} new · {scanProgress.cacheHits??0} cached · {display.failed} failed · {display.skipped} skipped</div>
           </div>
 
           <div className="p-3.5 rounded-2xl bg-white/[0.02] border border-white/5">

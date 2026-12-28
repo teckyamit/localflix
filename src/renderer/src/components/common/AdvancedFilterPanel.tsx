@@ -63,10 +63,10 @@ export const AdvancedFilterPanel: React.FC = () => {
       {/* Primary Filter Bar */}
       <div className="flex flex-wrap items-center gap-2 mt-3 text-xs">
         {/* Watch Status Quick Chips */}
-        {['ALL', 'UNWATCHED', 'IN_PROGRESS', 'COMPLETED'].map((status) => (
+        {(['ALL', 'UNWATCHED', 'IN_PROGRESS', 'COMPLETED'] as const).map((status) => (
           <button
             key={status}
-            onClick={() => setWatchStatus(status as any)}
+            onClick={() => setWatchStatus(status)}
             className={`px-3 py-1.5 rounded-xl font-medium transition-all border ${
               watchStatus === status
                 ? 'bg-rose-600 text-white border-rose-500 shadow-md shadow-rose-900/20'

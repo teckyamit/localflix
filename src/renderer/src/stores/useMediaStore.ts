@@ -1,12 +1,15 @@
+import type { BookmarkRecord, NewBookmark, NoteRecord, NewNote, NoteUpdate, VideoSettingsRecord, VideoSettingsUpdate, DetailedScanProgress, RemovalProgressPayload, CourseSummary, SearchHistoryItem, SearchAnalyticsData } from '../../../shared/media-contracts';
 import { create } from 'zustand';
 
 export interface MediaItem {
+  folderId?:string;
+  profileId?:string;
   id: string;
   filePath: string;
   fileName: string;
   fileSize: number;
   title: string;
-  mediaType: 'MOVIE' | 'TV_SHOW' | 'MUSIC' | 'MUSIC_VIDEO' | 'HOME_VIDEO' | 'OTHER_VIDEO';
+  mediaType: 'MOVIE' | 'TV_SHOW' | 'MUSIC' | 'MUSIC_VIDEO' | 'COURSE' | 'HOME_VIDEO' | 'OTHER_VIDEO';
   isManualType?: boolean;
   type: 'MOVIE' | 'EPISODE' | 'ANIME' | 'MUSIC_VIDEO' | 'DOCUMENTARY' | 'STANDUP' | 'MUSIC';
   artist?: string | null;
@@ -21,6 +24,11 @@ export interface MediaItem {
   resolution?: string | null;
   folder?: string;
   posterPath?: string;
+  thumbnail?: string | null;
+  bitrate?: number | string | null;
+  sampleRate?: string | number;
+  streamUrl?: string;
+  src?: string;
   backdropPath?: string;
   season?: number;
   episode?: number;
@@ -38,7 +46,10 @@ export interface MediaItem {
   tags?: { tag: { id: string; name: string } }[];
 }
 
+export interface LibraryTag { id: string; name: string; videos?: { videoId: string }[] }
+
 export interface Playlist {
+  studySource?:{folderId:string;manualOrder:boolean;autoSync:boolean}|null;
   id: string;
   name: string;
   description?: string;
@@ -63,7 +74,7 @@ interface DbVideo {
   title: string;
   filePath: string;
   folder: string;
-  mediaType: string;
+  mediaType: MediaItem['mediaType'];
   artist: string | null;
   album: string | null;
   genre: string | null;
@@ -75,8 +86,8 @@ interface DbVideo {
   codec: string | null;
   createdAt: string;
   updatedAt: string;
-  favorites: { createdAt: string } | null;
-  watchHistory: DbWatchHistory | null;
+  favorites: { createdAt: string } | { createdAt: string }[] | null;
+  watchHistory: DbWatchHistory | DbWatchHistory[] | null;
   tags?: { tag: { id: string; name: string } }[];
 }
 
@@ -96,14 +107,82 @@ export interface Folder {
 }
 
 interface ElectronApi {
+  onWorkspaceChanged:(callback:(id:string)=>void)=>()=>void;
+  localArt:(id:string,role:string)=>Promise<string|null>;
+  availability:()=>Promise<string[]>;
+  documents:(id:string,name?:string)=>Promise<string[]>;
+  studyDays:()=>Promise<Record<string,number>>;
+  recordStart:(id:string,duration:number)=>Promise<MediaItem['watchHistory']>;
+  recordTime:(id:string,ranges:[number,number][],seconds:number)=>Promise<void>;
+  markLecture:(id:string,action:string)=>Promise<void>;
+  editBookmark:(id:string,title:string,description:string)=>Promise<boolean>;
+  onCloseRequested?: (callback: () => void) => () => void;
+  onTrayCommand?: (callback: (command: string) => void) => () => void;
+  hideToTray?: () => Promise<boolean>;
+  exitApp?: () => Promise<void>;
+  showNotification?: (payload: {title: string; body: string; icon?: string}) => Promise<boolean>;
+  streamUrl: (
+    id: string,
+    options?: {
+      compat?: boolean;
+      start?: number;
+      forceTranscode?: boolean;
+      audioIndex?: number;
+      allowHevc?: boolean;
+    }
+  ) => string;
+  probePlayback?: (
+    id: string,
+    optionsOrForceTranscode?: boolean | { forceTranscode?: boolean; audioIndex?: number; allowHevc?: boolean }
+  ) => Promise<{
+    container: string;
+    videoCodec: string | null;
+    videoProfile?: string;
+    videoPixFmt?: string;
+    videoStartTime?: number;
+    audioCodec: string | null;
+    audioStreams?: Array<{
+      streamIndex: number;
+      audioIndex: number;
+      codec: string;
+      profile?: string;
+      codecTag?: string;
+      language: string;
+      title?: string;
+      channels: number;
+      channelLayout?: string;
+      sampleRate: number;
+      sampleFormat?: string;
+      bitRate?: number;
+      isDefault: boolean;
+      isForced: boolean;
+      startTime: number;
+      duration: number;
+      nativeSupported: boolean;
+      label: string;
+    }>;
+    duration: number;
+    hasVideo: boolean;
+    hasAudio: boolean;
+    mode: 'direct' | 'remux' | 'transcode';
+    remuxVideo: boolean;
+    remuxAudio: boolean;
+    audioTranscodeOnly?: boolean;
+    noAudio?: boolean;
+    selectedAudioIndex?: number;
+    selectedAudio?: { audioIndex: number; codec: string; language: string; label: string; nativeSupported: boolean } | null;
+    reason: string;
+  } | null>;
+  stopCompatStream?: () => Promise<{ success: boolean }>;
   ping: () => Promise<string>;
   selectFolder: () => Promise<string | null>;
   validateFolder: (path: string) => Promise<{ valid: boolean; error?: string }>;
   scanFolder: (path: string) => Promise<{ success: boolean; count: number; error?: string }>;
   getLibrary: () => Promise<DbVideo[]>;
   getProgress: (mediaItemId: string) => Promise<{ lastPosition: number; completed: boolean } | null>;
-  saveProgress: (mediaItemId: string, currentTime: number, duration: number) => Promise<unknown>;
-  getThumbnail?: (videoId: string, filePath: string) => Promise<string | null>;
+  saveProgress: (mediaItemId: string, currentTime: number, duration: number) => Promise<{success:boolean;progress?:MediaItem['watchHistory']}>;
+  getThumbnail?: (videoId: string, filePath: string, role?: string, priority?: string) => Promise<string | null>;
+  getThumbnailMetrics?: () => Promise<{ cacheHits: number; regenerated: number; embeddedArt: number; failures: number; retries: number; skippedUnavailable: number; skippedNegativeCache: number }>;
   openFileLocation?: (filePath: string) => Promise<boolean>;
   toggleFavorite: (videoId: string) => Promise<boolean>;
   updateMediaType?: (payload: { id: string; mediaType: string }) => Promise<unknown>;
@@ -111,18 +190,21 @@ interface ElectronApi {
   // Profile APIs
   getProfiles?: () => Promise<unknown[]>;
   getActiveProfile?: () => Promise<unknown>;
-  createProfile?: (payload: { name: string; avatar?: string; isDefault?: boolean; folderIds?: string[] }) => Promise<unknown>;
+  createProfile?: (payload: { kind?:'study'|'entertainment'; name: string; avatar?: string; isDefault?: boolean; folderIds?: string[] }) => Promise<unknown>;
   updateProfile?: (payload: { id: string; name?: string; avatar?: string; isDefault?: boolean; folderIds?: string[] }) => Promise<unknown>;
   deleteProfile?: (id: string) => Promise<unknown>;
   setActiveProfile?: (id: string) => Promise<unknown>;
   setDefaultProfile?: (id: string) => Promise<unknown>;
+  createFolderPlaylist:(id:string)=>Promise<boolean>;
+  setPlaylistSource:(id:string,action:'enable'|'disable'|'reset')=>Promise<boolean>;
+  onStudyPlaylistChanged:(callback:(id:string)=>void)=>()=>void;
   getPlaylists: () => Promise<Playlist[]>;
   getPlaylistById: (id: string) => Promise<Playlist | null>;
   createPlaylist: (payload: { name: string; description?: string }) => Promise<unknown>;
   addVideoToPlaylist: (payload: { playlistId: string; videoId: string }) => Promise<unknown>;
   addVideosToPlaylist: (payload: { playlistId: string; videoIds: string[] }) => Promise<{ success: boolean }>;
   selectFiles: () => Promise<string[] | null>;
-  importFileRecords: (filePaths: string[]) => Promise<any[]>;
+  importFileRecords: (filePaths: string[]) => Promise<{ id: string }[]>;
   verifyFiles?: (videoIds: string[]) => Promise<Record<string, boolean>>;
   removeVideoFromPlaylist: (payload: { playlistId: string; videoId: string }) => Promise<unknown>;
   renamePlaylist: (payload: { id: string; name: string; description?: string }) => Promise<unknown>;
@@ -138,53 +220,53 @@ interface ElectronApi {
   createFolder: (path: string) => Promise<Folder>;
   deleteFolder: (payload: { id: string; forceCancelActiveScan?: boolean } | string) => Promise<{ success: boolean; requiresScanPrompt?: boolean; error?: string }>;
   toggleFolderWatcher: (id: string, enabled: boolean) => Promise<{ success: boolean }>;
-  rescanFolder: (id: string) => Promise<{ success: boolean }>;
+  rescanFolder: (id: string) => Promise<{ success: boolean;count?:number;error?:string }>;
 
-  getTags: () => Promise<{ id: string; name: string; videos?: unknown[] }[]>;
+  getTags: () => Promise<LibraryTag[]>;
   createTag: (name: string) => Promise<unknown>;
   deleteTag: (id: string) => Promise<unknown>;
 
   // Phase 6 Intelligence APIs
-  scanDuplicates?: () => Promise<any[]>;
-  getDuplicates?: () => Promise<any[]>;
-  resolveDuplicateAction?: (payload: any) => Promise<{ success: boolean; message?: string }>;
-  getAutoCollections?: () => Promise<any[]>;
-  getCourses?: () => Promise<any[]>;
-  checkFolderHealth?: () => Promise<any[]>;
+  scanDuplicates?: () => Promise<unknown[]>;
+  getDuplicates?: () => Promise<unknown[]>;
+  resolveDuplicateAction?: (payload: Record<string, unknown>) => Promise<{ success: boolean; message?: string }>;
+  getAutoCollections?: () => Promise<unknown[]>;
+  getCourses?: () => Promise<CourseSummary[]>;
+  checkFolderHealth?: () => Promise<unknown[]>;
   relocateFolder?: (payload: { folderId: string; newFolderPath: string }) => Promise<{ success: boolean; message: string }>;
-  scanMissingFiles?: () => Promise<any[]>;
+  scanMissingFiles?: () => Promise<unknown[]>;
   relinkMissingFile?: (payload: { videoId: string; newFilePath: string }) => Promise<{ success: boolean; message: string }>;
-  runHealthDiagnostics?: () => Promise<any>;
+  runHealthDiagnostics?: () => Promise<{ overallHealthScore: number; totalIssuesCount: number; scannedAt: string | number; issues: { id: string; severity: string; title: string; description: string; autoFixable?: boolean }[] }>;
   executeHealthRepair?: (payload: { issueIds: string[]; action: string }) => Promise<{ success: boolean; repairedCount: number }>;
-  getLibraryAnalytics?: () => Promise<any>;
+  getLibraryAnalytics?: () => Promise<Record<string, unknown>>;
   notifyPlaybackState?: (isPlaying: boolean) => Promise<unknown>;
-  getDeveloperHubData?: () => Promise<any>;
-  logDeveloperHubChange?: (payload: any) => Promise<any>;
-  rebuildDeveloperHubDocs?: () => Promise<any>;
+  getDeveloperHubData?: () => Promise<Record<string, unknown>>;
+  logDeveloperHubChange?: (payload: Record<string, unknown>) => Promise<unknown>;
+  rebuildDeveloperHubDocs?: () => Promise<unknown>;
 
   // Phase 7 Universal Search
-  universalSearch?: (query: string) => Promise<any>;
+  universalSearch?: (query: string) => Promise<{ query: string; executionTimeMs: number; totalResults?: number; didYouMean?: string; categories?: Record<string, unknown[]> }>;
   getSearchSuggestions?: (prefix: string) => Promise<string[]>;
-  getSearchHistory?: () => Promise<any[]>;
-  addSearchHistory?: (payload: { query: string; count?: number; latencyMs?: number }) => Promise<any>;
+  getSearchHistory?: () => Promise<SearchHistoryItem[]>;
+  addSearchHistory?: (payload: { query: string; count?: number; latencyMs?: number }) => Promise<SearchHistoryItem | null>;
   pinSearchQuery?: (payload: { id: string; isPinned: boolean }) => Promise<boolean>;
   deleteSearchHistoryItem?: (id: string) => Promise<boolean>;
   clearSearchHistory?: (id?: string) => Promise<boolean>;
   exportSearchHistory?: () => Promise<string>;
   importSearchHistory?: (jsonContent: string) => Promise<boolean>;
-  getSearchAnalytics?: () => Promise<any>;
+  getSearchAnalytics?: () => Promise<SearchAnalyticsData>;
   rebuildSearchIndex?: () => Promise<{ indexedCount: number; buildTimeMs: number }>;
 
   // Phase 8 Professional Player
-  getPlayerBookmarks?: (videoId?: string) => Promise<any[]>;
-  addPlayerBookmark?: (record: any) => Promise<any>;
+  getPlayerBookmarks?: (videoId?: string) => Promise<BookmarkRecord[]>;
+  addPlayerBookmark?: (record: NewBookmark) => Promise<BookmarkRecord>;
   deletePlayerBookmark?: (id: string) => Promise<boolean>;
-  getPlayerNotes?: (videoId?: string) => Promise<any[]>;
-  addPlayerNote?: (record: any) => Promise<any>;
-  updatePlayerNote?: (payload: { id: string; updates: any }) => Promise<any>;
+  getPlayerNotes?: (videoId?: string) => Promise<NoteRecord[]>;
+  addPlayerNote?: (record: NewNote) => Promise<NoteRecord>;
+  updatePlayerNote?: (payload: { id: string; updates: NoteUpdate }) => Promise<NoteRecord | null>;
   deletePlayerNote?: (id: string) => Promise<boolean>;
-  getVideoSettings?: (videoId: string) => Promise<any>;
-  saveVideoSettings?: (payload: { videoId: string; settings: any }) => Promise<any>;
+  getVideoSettings?: (videoId: string) => Promise<VideoSettingsRecord | null>;
+  saveVideoSettings?: (payload: VideoSettingsUpdate) => Promise<VideoSettingsRecord>;
   saveVideoScreenshot?: (payload: { videoId: string; dataUrl: string }) => Promise<string | null>;
 
   linkTag: (payload: { videoId: string; tagId: string }) => Promise<unknown>;
@@ -217,7 +299,7 @@ interface ElectronApi {
     developerMode?: boolean;
     autoPlayNext?: boolean;
     hardwareAcceleration?: boolean;
-    [key: string]: any;
+    [key: string]: unknown;
   }>;
   updateSettings: (data: Partial<{
     theme: string;
@@ -240,24 +322,24 @@ interface ElectronApi {
     developerMode?: boolean;
     autoPlayNext?: boolean;
     hardwareAcceleration?: boolean;
-    [key: string]: any;
+    [key: string]: unknown;
   }>) => Promise<unknown>;
   setStartup?: (enabled: boolean) => Promise<{ success: boolean; error?: string }>;
 
   pauseScan?: () => Promise<{ success: boolean }>;
   resumeScan?: () => Promise<{ success: boolean }>;
   cancelScan?: () => Promise<{ success: boolean }>;
-  getScanStatus?: () => Promise<any>;
+  getScanStatus?: () => Promise<DetailedScanProgress>;
   skipCurrentFile?: () => Promise<{ success: boolean }>;
   forceRescan?: (folderPath?: string) => Promise<{ success: boolean }>;
   rebuildMetadata?: (folderPath?: string) => Promise<{ success: boolean }>;
   rebuildThumbnails?: (folderPath?: string) => Promise<{ success: boolean }>;
   retryFailed?: () => Promise<{ success: boolean }>;
   undoRemoveFolder?: (id: string) => Promise<{ success: boolean; error?: string }>;
-  onScanProgress: (callback: (progress: any) => void) => () => void;
-  onScanCompleted: (callback: (info: { folderId?: string; folderPath?: string; count: number }) => void) => () => void;
+  onScanProgress: (callback: (progress: DetailedScanProgress) => void) => () => void;
+  onScanCompleted: (callback: (info: { folderId?: string; profileId?: string; sessionId?: string; folderPath?: string; count: number }) => void) => () => void;
   onBatchCommitted?: (callback: (info: { count: number }) => void) => () => void;
-  onRemovalProgress?: (callback: (payload: any) => void) => () => void;
+  onRemovalProgress?: (callback: (payload: RemovalProgressPayload) => void) => () => void;
 }
 
 declare global {
@@ -266,69 +348,22 @@ declare global {
   }
 }
 
-export type PipelineUIState =
-  | 'IDLE'
-  | 'QUEUED'
-  | 'PREPARING'
-  | 'DISCOVERING'
-  | 'SCANNING'
-  | 'EXTRACTING_METADATA'
-  | 'GENERATING_THUMBNAILS'
-  | 'UPDATING_DATABASE'
-  | 'FINALIZING'
-  | 'WATCHING_FOLDER'
-  | 'COMPLETED'
-  | 'PAUSED'
-  | 'CANCELLED'
-  | 'FAILED'
-  | 'RETRYING';
-
-export interface DetailedScanProgress {
-  sessionId?: string;
-  status?: PipelineUIState;
-  current: number;
-  total: number;
-  file?: string;
-  foldersScanned?: number;
-  videosFound?: number;
-  metadataProcessed?: number;
-  thumbnailsGenerated?: number;
-  dbWritesCount?: number;
-  startTime?: number;
-  elapsedMs?: number;
-  estimatedRemainingMs?: number;
-  itemsPerMinute?: number;
-  workerStatus?: {
-    metadataActive: number;
-    metadataMax: number;
-    thumbnailActive: number;
-    thumbnailMax: number;
-  };
-  stallInfo?: {
-    filePath: string;
-    elapsedMs: number;
-    isStalled30s: boolean;
-    isExceeded2m: boolean;
-  } | null;
-  failedCount?: number;
-  error?: string;
-  finalSummary?: any | null;
-  isPerformanceMode?: boolean;
-  eventLoopLagMs?: number;
-}
+export type { DetailedScanProgress, PipelineUIState } from '../../../shared/media-contracts';
 
 interface MediaState {
+  updateHistory:(id:string,history:MediaItem['watchHistory'])=>void;
+  updateDuration:(id:string,duration:number)=>void;
   libraryFolders: Folder[];
   mediaItems: MediaItem[];
   playlists: Playlist[];
-  tags: { id: string; name: string; videos?: unknown[] }[];
+  tags: LibraryTag[];
   selectedMediaItem: MediaItem | null;
   selectedPlaylistId: string | null;
   isScanning: boolean;
   scanProgress: DetailedScanProgress;
   isDashboardOpen: boolean;
-  removalProgressInfo: any | null;
-  setRemovalProgressInfo: (info: any | null) => void;
+  removalProgressInfo: RemovalProgressPayload | null;
+  setRemovalProgressInfo: (info: RemovalProgressPayload | null) => void;
   setIsDashboardOpen: (open: boolean) => void;
   setSelectedPlaylistId: (id: string | null) => void;
   fetchLibrary: () => Promise<void>;
@@ -373,19 +408,19 @@ interface MediaState {
   updateMediaType: (videoId: string, mediaType: 'MOVIE' | 'TV_SHOW' | 'MUSIC' | 'MUSIC_VIDEO' | 'OTHER_VIDEO') => Promise<void>;
 }
 
-export function mapDbVideoToMediaItem(dbItem: any): MediaItem {
+export function mapDbVideoToMediaItem(dbItem: DbVideo | MediaItem): MediaItem {
+  // Playlist entries from the renderer are normalized already.
+  if ('fileSize' in dbItem) return dbItem;
   let watchHist = null;
   const historyArray = dbItem.watchHistory;
   const firstHistory = Array.isArray(historyArray) && historyArray.length > 0
     ? historyArray[0]
-    : (historyArray && !Array.isArray(historyArray) ? historyArray as any : null);
+    : (historyArray && !Array.isArray(historyArray) ? historyArray : null);
 
   if (firstHistory) {
     const pos = firstHistory.lastPosition || 0;
-    const dur = firstHistory.duration || dbItem.duration || 0;
-    const pct = dur > 0 ? (pos / dur) * 100 : 0;
-    const rem = dur > 0 ? (dur - pos) : 999999;
-    const isComp = dur > 0 && (pct >= 95 || rem <= 60);
+    const dur=firstHistory.duration||dbItem.duration||0;
+    const isComp = Boolean(firstHistory.completed);
 
     watchHist = {
       lastPosition: pos,
@@ -394,7 +429,7 @@ export function mapDbVideoToMediaItem(dbItem: any): MediaItem {
       lastWatched: firstHistory.lastWatched
         ? new Date(firstHistory.lastWatched).toISOString()
         : new Date().toISOString(),
-      playCount: firstHistory.playCount || 1,
+      playCount: firstHistory.playCount ?? 1,
     };
   }
 
@@ -402,7 +437,7 @@ export function mapDbVideoToMediaItem(dbItem: any): MediaItem {
   const isFavorite = Array.isArray(favoriteArray) && favoriteArray.length > 0;
   const favObj = isFavorite 
     ? { createdAt: new Date(favoriteArray[0].createdAt).toISOString() } 
-    : (favoriteArray && !Array.isArray(favoriteArray) ? favoriteArray as any : null);
+    : (favoriteArray && !Array.isArray(favoriteArray) ? favoriteArray : null);
 
   // Trust the backend mediaType as single source of truth
   const mediaTypeVal = dbItem.mediaType || 'MOVIE';
@@ -437,7 +472,7 @@ export function mapDbVideoToMediaItem(dbItem: any): MediaItem {
 
   return {
     ...dbItem,
-    fileName: dbItem.filePath.split('\\').pop() || dbItem.filePath.split('/').pop() || '',
+    fileName: dbItem.filePath.split(/[\\/]/).pop() || '',
     fileSize: dbItem.size,
     mediaType: mediaTypeVal,
     type: itemType,
@@ -459,6 +494,21 @@ export function mapDbVideoToMediaItem(dbItem: any): MediaItem {
 
 const isApiAvailable = () => typeof window !== 'undefined' && typeof window.api !== 'undefined';
 
+export interface DbVideoLike {
+  thumbnail?: string | null;
+}
+const artworkListeners = new Set<() => void>();
+export function onLibraryInvalidated(listener: () => void) {
+  artworkListeners.add(listener);
+  return () => { artworkListeners.delete(listener); };
+}
+export function invalidateLibrary(){libraryRequest++;epoch++;unavailable.clear();artworkListeners.forEach((fn) => fn());}
+let epoch=0;
+let playlistRequest=0;
+let unavailable=new Set<string>()
+export function updateAvailability(ids:string[]){unavailable=new Set(ids)}
+export const available=(v:MediaItem)=>!unavailable.has(v.id)
+let libraryRequest=0;
 export const useMediaStore = create<MediaState>((set, get) => ({
   libraryFolders: [],
   mediaItems: [],
@@ -479,16 +529,33 @@ export const useMediaStore = create<MediaState>((set, get) => ({
     set({ selectedPlaylistId: id });
   },
   
+  updateHistory:(id,history)=>set(state=>({
+    mediaItems:state.mediaItems.map(item=>{
+      if(item.id!==id)return item;
+      const healedDuration=(!item.duration||item.duration<=0)&&history?.duration&&history.duration>0
+        ? history.duration
+        : item.duration;
+      return {...item,duration:healedDuration,watchHistory:history};
+    })
+  })),
+  updateDuration:(id,duration)=>set(state=>{
+    if(!Number.isFinite(duration)||duration<=0)return state;
+    return {
+      mediaItems:state.mediaItems.map(item=>
+        item.id===id&&(!item.duration||item.duration<=0)?{...item,duration}:item
+      )
+    };
+  }),
   fetchLibrary: async () => {
-    console.log('[MediaStore] fetchLibrary — requesting library from main process...');
+    const request=++libraryRequest;
     if (isApiAvailable()) {
       try {
         const rawItems = await window.api.getLibrary();
-        console.log(`[MediaStore] fetchLibrary — received ${rawItems.length} raw record(s) from DB`);
+        if(request!==libraryRequest)return;
         const mappedItems: MediaItem[] = rawItems.map(mapDbVideoToMediaItem);
         set({ mediaItems: mappedItems });
-        console.log(`[MediaStore] fetchLibrary ✓ — UI updated with ${mappedItems.length} item(s)`);
       } catch (err) {
+        if(request!==libraryRequest)return;
         console.error('[MediaStore] fetchLibrary FAILED:', err);
         set({ mediaItems: [] });
       }
@@ -501,12 +568,10 @@ export const useMediaStore = create<MediaState>((set, get) => ({
   },
 
   fetchFolders: async () => {
-    console.log('[MediaStore] fetchFolders — syncing folder list from DB...');
     if (isApiAvailable()) {
       try {
-        const list = await window.api.getFolders();
+        const generation=epoch; const list = await window.api.getFolders(); if(generation!==epoch)return;
         set({ libraryFolders: list });
-        console.log(`[MediaStore] fetchFolders ✓ — ${list.length} folder(s) loaded`);
       } catch (err) {
         console.error('[MediaStore] fetchFolders FAILED:', err);
       }
@@ -517,8 +582,9 @@ export const useMediaStore = create<MediaState>((set, get) => ({
 
   fetchPlaylists: async () => {
     if (isApiAvailable()) {
+      const generation=epoch,request=++playlistRequest;
       try {
-        const list = await window.api.getPlaylists();
+        const list=await window.api.getPlaylists(); if(generation!==epoch||request!==playlistRequest)return;
         const mappedPlaylists = list.map((p) => {
           if (p.videos) {
             return {
@@ -535,7 +601,7 @@ export const useMediaStore = create<MediaState>((set, get) => ({
         });
         set({ playlists: mappedPlaylists });
       } catch {
-        set({ playlists: [] });
+        if(generation===epoch&&request===playlistRequest)console.warn("Playlist refresh failed");
       }
     } else {
       set({ playlists: [] });
@@ -545,7 +611,7 @@ export const useMediaStore = create<MediaState>((set, get) => ({
   fetchTags: async () => {
     if (isApiAvailable()) {
       try {
-        const list = await window.api.getTags();
+        const generation=epoch; const list = await window.api.getTags(); if(generation!==epoch)return;
         set({ tags: list });
       } catch (err) {
         console.error('Failed to fetch tags:', err);
@@ -556,17 +622,17 @@ export const useMediaStore = create<MediaState>((set, get) => ({
   addFolder: async (path: string) => {
     if (!path || !path.trim()) return;
     const cleanPath = path.trim();
-    console.log(`[MediaStore] addFolder — registering folder: ${cleanPath}`);
     if (isApiAvailable()) {
       try {
+        const generation=epoch;
         const folder = await window.api.createFolder(cleanPath);
-        console.log(`[MediaStore] addFolder — folder record created/found (id=${folder.id})`);
+        if(generation!==epoch)return;
         set((state) => {
           if (state.libraryFolders.some((f) => f.path === cleanPath)) return state;
           return { libraryFolders: [...state.libraryFolders, folder] };
         });
+        void get().fetchPlaylists();
         // Automatically start scanning the new folder
-        console.log(`[MediaStore] addFolder — triggering initial scan for: ${cleanPath}`);
         await get().triggerScan(cleanPath);
       } catch (err) {
         console.error('[MediaStore] addFolder FAILED:', err);
@@ -590,15 +656,17 @@ export const useMediaStore = create<MediaState>((set, get) => ({
   },
 
   removalProgressInfo: null,
-  setRemovalProgressInfo: (info: any | null) => set({ removalProgressInfo: info }),
+  setRemovalProgressInfo: (info: RemovalProgressPayload | null) => set({ removalProgressInfo: info }),
 
   removeFolder: async (id: string) => {
     return get().removeFolderSafely(id, false);
   },
 
   removeFolderSafely: async (id: string, forceCancelActiveScan = false) => {
-    console.log(`[MediaStore] removeFolderSafely — folderId=${id}, forceCancel=${forceCancelActiveScan}`);
     if (isApiAvailable()) {
+      const folder=get().libraryFolders.find(f=>f.id===id);
+      if(!forceCancelActiveScan && localStorage.getItem('localflix_confirm_delete')!=='false' &&
+        !window.confirm('Remove '+(folder?.path||'this folder')+' from this library? Its registrations, playlist links, favorites and viewing history will be removed. Files stay on disk.'+(get().playlists.some(p=>p.studySource?.folderId===id)?' The linked playlist stays as a manual playlist with its other lessons.':'')))return {success:false};
       const removeListener = window.api.onRemovalProgress ? window.api.onRemovalProgress((payload) => {
         set({ removalProgressInfo: payload });
       }) : undefined;
@@ -625,6 +693,7 @@ export const useMediaStore = create<MediaState>((set, get) => ({
           }));
           await get().fetchLibrary();
           await get().fetchFolders();
+          await get().fetchPlaylists();
         } else if (res && res.error) {
           set({
             removalProgressInfo: {
@@ -653,11 +722,11 @@ export const useMediaStore = create<MediaState>((set, get) => ({
   },
 
   undoRemoveFolder: async (id: string) => {
-    console.log(`[MediaStore] undoRemoveFolder — id=${id}`);
     if (isApiAvailable() && window.api.undoRemoveFolder) {
       try {
         const res = await window.api.undoRemoveFolder(id);
         if (res && res.success) {
+          await get().fetchPlaylists();
           await get().fetchFolders();
           await get().fetchLibrary();
         }
@@ -682,7 +751,6 @@ export const useMediaStore = create<MediaState>((set, get) => ({
   },
 
   rescanFolder: async (id: string) => {
-    console.log(`[MediaStore] rescanFolder — requesting rescan for folder id=${id}`);
     if (isApiAvailable()) {
       try {
         // The main process now AWAITS the full scan before returning,
@@ -693,12 +761,7 @@ export const useMediaStore = create<MediaState>((set, get) => ({
           console.error(`[MediaStore] rescanFolder FAILED (id=${id}): ${errMsg}`);
           return { success: false, error: errMsg };
         }
-        console.log(`[MediaStore] rescanFolder ✓ — scan committed (count=${(res as { success: boolean; count?: number }).count ?? 'n/a'}). Reloading UI...`);
-        // fetchLibrary internally calls fetchFolders — only one call needed
-        await get().fetchLibrary();
-        const folder = get().libraryFolders.find((f) => f.id === id);
-        console.log(`[MediaStore] rescanFolder — UI reload complete. Library items: ${get().mediaItems.length}`);
-        return { success: true, count: folder?.totalFiles ?? 0 };
+        return { success: true, count: res.count };
       } catch (err) {
         console.error('[MediaStore] rescanFolder FAILED (exception):', err);
         return { success: false, error: (err as Error).message };
@@ -716,25 +779,18 @@ export const useMediaStore = create<MediaState>((set, get) => ({
   pauseScan: async () => {
     if (isApiAvailable() && window.api.pauseScan) {
       await window.api.pauseScan();
-      set((state) => ({
-        scanProgress: { ...state.scanProgress, status: 'PAUSED' },
-      }));
     }
   },
 
   resumeScan: async () => {
     if (isApiAvailable() && window.api.resumeScan) {
       await window.api.resumeScan();
-      set((state) => ({
-        scanProgress: { ...state.scanProgress, status: 'SCANNING' },
-      }));
     }
   },
 
   cancelScan: async () => {
     if (isApiAvailable() && window.api.cancelScan) {
       await window.api.cancelScan();
-      set({ isScanning: false, scanProgress: { status: 'CANCELLED', current: 0, total: 0 } });
     }
   },
 
@@ -769,53 +825,17 @@ export const useMediaStore = create<MediaState>((set, get) => ({
   },
 
   triggerScan: async (path: string) => {
-    console.log(`[MediaStore] triggerScan — starting scan for: ${path}`);
     if (isApiAvailable()) {
-      set({
-        isScanning: true,
-        scanProgress: {
-          status: 'SCANNING',
-          current: 0,
-          total: 100,
-          foldersScanned: 0,
-          videosFound: 0,
-          metadataProcessed: 0,
-          thumbnailsGenerated: 0,
-          file: 'Initializing scan...'
-        }
-      });
-      
-      const removeProgressListener = window.api.onScanProgress((prog) => {
-        set({
-          isScanning: prog.status === 'SCANNING' || prog.status === 'PAUSED',
-          scanProgress: prog
-        });
-      });
-
-      const removeBatchListener = window.api.onBatchCommitted ? window.api.onBatchCommitted(() => {
-        // Progressively reload library when a batch flushes
-        get().fetchLibrary();
-      }) : undefined;
-
       try {
         const res = await window.api.scanFolder(path);
         if (res && res.error) {
           console.error(`[MediaStore] triggerScan — main process returned error: ${res.error}`);
           throw new Error(res.error);
         }
-        console.log(`[MediaStore] triggerScan ✓ — scan returned count=${res?.count ?? 'n/a'}`);
         return res || { success: true, count: 0 };
       } catch (err) {
         console.error('[MediaStore] triggerScan FAILED:', err);
         return { success: false, error: (err as Error).message };
-      } finally {
-        removeProgressListener();
-        if (removeBatchListener) removeBatchListener();
-        set({ isScanning: false });
-        console.log('[MediaStore] triggerScan — reloading library from DB...');
-        await get().fetchLibrary();
-        await get().fetchFolders();
-        console.log(`[MediaStore] triggerScan — UI reload complete. Items: ${get().mediaItems.length}`);
       }
     } else {
       set({ isScanning: true, scanProgress: { current: 0, total: 5, file: 'Starting folder watcher...' } });

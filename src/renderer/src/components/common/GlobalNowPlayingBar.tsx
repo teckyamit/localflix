@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { 
-  Play, Pause, SkipBack, SkipForward, Maximize2, X, Volume2, VolumeX, Music, Tv 
+  Play, Pause, SkipBack, SkipForward, Maximize2, X, Volume2, VolumeX
 } from 'lucide-react';
 import { usePlayerStore } from '../../stores/usePlayerStore';
 import { parseFileName, formatDuration } from '../../utils/mediaUtils';
@@ -17,7 +17,6 @@ export const GlobalNowPlayingBar: React.FC = () => {
     setPlayerMode,
     playNext,
     playPrevious,
-    volume,
     muted,
     setMuted,
     stopVideo
@@ -31,7 +30,7 @@ export const GlobalNowPlayingBar: React.FC = () => {
   if (!currentVideo || playerMode === 'normal' || playerMode === 'hidden') return null;
 
   const title = parsed.title || currentVideo.title || currentVideo.fileName;
-  const artist = (currentVideo as any).artist || (parsed as any).artist || currentVideo.album || 'LocalFlix Media Player';
+  const artist = currentVideo.artist || currentVideo.album || 'LocalFlix Media Player';
   const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
 
   const handleRestorePlayer = () => {
@@ -51,7 +50,7 @@ export const GlobalNowPlayingBar: React.FC = () => {
       >
         <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 relative bg-zinc-900 border border-white/10 group-hover:scale-105 transition-transform shadow-md">
           <MediaArtwork
-            src={currentVideo.posterPath || (currentVideo as any).thumbnail}
+            src={currentVideo.posterPath || currentVideo.thumbnail}
             title={title}
             type={currentVideo.type}
             className="w-full h-full object-cover"

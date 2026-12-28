@@ -1,6 +1,21 @@
 import React, { useState, useEffect } from 'react';
 import { Copy, Trash2, FolderOpen, Play, ShieldAlert, CheckCircle2, X } from 'lucide-react';
-import { useMediaStore } from '../../stores/useMediaStore';
+import { usePlayerStore } from '../../stores/usePlayerStore';
+import type { MediaItem } from '../../stores/useMediaStore';
+
+interface DuplicateReasonItem {
+  label: string;
+  matched: boolean;
+}
+
+interface DuplicatePairItem {
+  id: string;
+  confidenceScore: number;
+  detectionLevel: number;
+  reasons: DuplicateReasonItem[];
+  originalVideo: MediaItem;
+  duplicateVideo: MediaItem;
+}
 
 export interface DuplicateDetectionModalProps {
   isOpen: boolean;
@@ -8,8 +23,8 @@ export interface DuplicateDetectionModalProps {
 }
 
 export const DuplicateDetectionModal: React.FC<DuplicateDetectionModalProps> = ({ isOpen, onClose }) => {
-  const { playVideo } = useMediaStore();
-  const [duplicates, setDuplicates] = useState<any[]>([]);
+  const { playVideo } = usePlayerStore();
+  const [duplicates, setDuplicates] = useState<DuplicatePairItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeActionId, setActiveActionId] = useState<string | null>(null);
 
@@ -18,7 +33,7 @@ export const DuplicateDetectionModal: React.FC<DuplicateDetectionModalProps> = (
     try {
       if (window.api?.getDuplicates) {
         const res = await window.api.getDuplicates();
-        setDuplicates(res || []);
+        setDuplicates((res as DuplicatePairItem[]) || []);
       }
     } catch (e) {
       console.error('Failed to scan duplicates', e);
@@ -41,6 +56,7 @@ export const DuplicateDetectionModal: React.FC<DuplicateDetectionModalProps> = (
     originalId: string,
     duplicateId: string
   ) => {
+    if(action==='delete_duplicate' && !window.confirm('Remove this duplicate from the library? The original file will stay on disk.'))return;
     setActiveActionId(pairId);
     try {
       if (action === 'play_original') {
@@ -119,7 +135,7 @@ export const DuplicateDetectionModal: React.FC<DuplicateDetectionModalProps> = (
                   </div>
 
                   <div className="flex items-center gap-2">
-                    {pair.reasons.map((r: any, idx: number) => (
+                    {pair.reasons.map((r, idx: number) => (
                       <span
                         key={idx}
                         className={`text-[10px] px-2 py-0.5 rounded font-mono ${
@@ -205,7 +221,7 @@ export const DuplicateDetectionModal: React.FC<DuplicateDetectionModalProps> = (
                           disabled={activeActionId === pair.id}
                           className="flex items-center gap-1 px-2 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white transition-colors"
                         >
-                          <Trash2 className="w-3 h-3" /> Delete
+                          <Trash2 className="w-3 h-3" /> Remove
                         </button>
                       </div>
                     </div>

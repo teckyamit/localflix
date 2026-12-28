@@ -25,19 +25,20 @@ export default function FloatingHelpButton() {
       {/* Floating help launcher */}
       <button
         onClick={() => setIsOpen(true)}
-        className="fixed bottom-6 right-6 z-40 bg-zinc-900/90 hover:bg-red-600 border border-zinc-700/60 hover:border-red-500 text-white p-3.5 rounded-full shadow-2xl transition-all duration-300 hover:scale-110 active:scale-95 group flex items-center gap-2 backdrop-blur-md"
+        aria-label="Help & Tips"
+        className="pointer-events-auto relative box-border h-[50px] w-[50px] shrink-0 overflow-hidden rounded-full bg-zinc-900/90 hover:bg-red-600 focus-visible:bg-red-600 border border-zinc-700/60 hover:border-red-500 text-white shadow-2xl transition-[width,background-color] duration-300 motion-reduce:transition-none hover:w-[158px] focus-visible:w-[158px] group flex items-center backdrop-blur-md"
         title="Help & Tutorial System"
         data-tour="shortcuts-trigger"
       >
-        <HelpCircle className="w-5 h-5 text-red-500 group-hover:text-white transition-colors" />
-        <span className="text-xs font-bold font-outfit max-w-0 overflow-hidden group-hover:max-w-xs transition-all duration-300 whitespace-nowrap pr-1">
+        <HelpCircle aria-hidden="true" className="absolute left-[14px] w-[20px] h-[20px] text-red-500 group-hover:text-white group-focus-visible:text-white" />
+        <span aria-hidden="true" className="absolute left-[44px] text-xs font-bold font-outfit w-0 opacity-0 overflow-hidden group-hover:w-[106px] group-focus-visible:w-[106px] group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-300 motion-reduce:transition-none whitespace-nowrap text-left">
           Help & Tips
         </span>
       </button>
 
       {/* Help Modal Drawer */}
       {isOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-end p-4 sm:p-6 animate-fade-in">
+        <div className="pointer-events-auto fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-end p-4 sm:p-6 animate-fade-in">
           <div className="w-full max-w-md bg-zinc-950 border border-zinc-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
             {/* Header */}
             <div className="p-5 border-b border-zinc-850 flex items-center justify-between bg-zinc-900/40">
@@ -126,7 +127,7 @@ export default function FloatingHelpButton() {
 
       {/* Keyboard Shortcuts Modal Overlay */}
       {showShortcuts && (
-        <div className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
+        <div className="pointer-events-auto fixed inset-0 z-[60] bg-black/75 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
           <div className="w-full max-w-lg bg-zinc-950 border border-zinc-800 rounded-3xl p-6 shadow-2xl space-y-6">
             <div className="flex items-center justify-between border-b border-zinc-850 pb-4">
               <div className="flex items-center gap-2.5">

@@ -1,6 +1,7 @@
+import {scanDisplay} from '../../../../shared/scan-progress';
 import React, { useState, useEffect } from 'react';
 import { useMediaStore } from '../../stores/useMediaStore';
-import { Activity, Play, Pause, Maximize2, Zap, Clock, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import { Activity, Play, Pause, Maximize2, Zap, ShieldAlert, CheckCircle2 } from 'lucide-react';
 
 const formatSize = (bytes: number): string => {
   if (!bytes || bytes <= 0) return '0 B';
@@ -29,11 +30,13 @@ const GlobalTaskManagerWidgetComponent: React.FC = () => {
   const sessionId = scanProgress.sessionId || 'active_session';
   const isCompleted = status === 'COMPLETED';
 
+  const finished=isCompleted||status==='FAILED'||status==='CANCELLED';
   useEffect(() => {
+    setIsFadingOut(false);
     let fadeTimer: NodeJS.Timeout | undefined;
     let timer: NodeJS.Timeout | undefined;
 
-    if (isCompleted && sessionId && dismissedSessionId !== sessionId) {
+    if (finished && sessionId && dismissedSessionId !== sessionId) {
       timer = setTimeout(() => {
         setIsFadingOut(true);
         fadeTimer = setTimeout(() => {
@@ -47,50 +50,21 @@ const GlobalTaskManagerWidgetComponent: React.FC = () => {
       if (timer) clearTimeout(timer);
       if (fadeTimer) clearTimeout(fadeTimer);
     };
-  }, [isCompleted, sessionId, dismissedSessionId]);
+  }, [finished, sessionId, dismissedSessionId]);
 
-  if (dismissedSessionId === sessionId && !isScanning && !isCompleted) {
-    return null;
-  }
-
-  const isVisibleStage =
-    isScanning ||
-    isCompleted ||
-    status === 'PAUSED' ||
-    status === 'PREPARING' ||
-    status === 'DISCOVERING' ||
-    status === 'EXTRACTING_METADATA' ||
-    status === 'GENERATING_THUMBNAILS' ||
-    status === 'UPDATING_DATABASE' ||
-    status === 'FINALIZING';
-
-  if (!isVisibleStage || dismissedSessionId === sessionId) {
-    return null;
-  }
-
-  const metadataProcessed = scanProgress.metadataProcessed || scanProgress.current || 0;
-  const videosFound = scanProgress.videosFound || scanProgress.total || 0;
-  const percent = isCompleted
-    ? 100
-    : videosFound > 0
-    ? Math.min(99, Math.round((metadataProcessed / videosFound) * 100))
-    : 0;
-
+  if ((!isScanning&&!finished)||dismissedSessionId===sessionId)return null;
+  const display=scanDisplay(scanProgress);
+  const videosFound=scanProgress.videosFound??0;
   const speed = scanProgress.itemsPerMinute || 0;
   const isStalled = scanProgress.stallInfo?.isStalled30s;
   const finalSummary = scanProgress.finalSummary;
 
-  const formatEta = (ms?: number) => {
-    if (!ms || ms <= 0 || !isFinite(ms)) return 'Calculating...';
-    const totalSecs = Math.round(ms / 1000);
-    const mins = Math.floor(totalSecs / 60);
-    const secs = totalSecs % 60;
-    return `${mins}m ${secs}s`;
-  };
-
   return (
-    <div
-      className={`fixed bottom-6 right-6 z-40 flex items-center gap-3 bg-zinc-950/95 p-3.5 pl-4 rounded-2xl border shadow-2xl backdrop-blur-xl transition-all duration-700 text-white group ${
+    <div className="grid transition-[grid-template-rows] duration-700 motion-reduce:transition-none" style={{gridTemplateRows:isFadingOut?'0fr':'1fr'}}>
+    <div className="min-h-0 overflow-hidden">
+    <div className="pt-[14px]">
+    <div data-scan-widget="" role="status"
+      className={`pointer-events-auto flex items-center gap-3 bg-zinc-950/95 p-3.5 pl-4 rounded-2xl border shadow-2xl backdrop-blur-xl transition-all duration-700 text-white group ${
         isCompleted
           ? 'border-emerald-500/40 bg-emerald-950/30 shadow-emerald-900/20'
           : 'border-white/10 hover:bg-zinc-950'
@@ -125,7 +99,7 @@ const GlobalTaskManagerWidgetComponent: React.FC = () => {
           <div className="space-y-0.5">
             <div className="flex items-center justify-between">
               <span className="text-xs font-extrabold text-emerald-400 flex items-center gap-1">
-                ✓ Scan Completed
+                {display.failed||scanProgress.failedCount?'Completed with issues':'✓ Scan Completed'}
               </span>
               <span className="text-[10px] text-zinc-400 font-mono">
                 {formatDuration(finalSummary?.totalDurationMs ?? scanProgress.elapsedMs ?? 0)}
@@ -139,14 +113,8 @@ const GlobalTaskManagerWidgetComponent: React.FC = () => {
           <>
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold tracking-tight flex items-center gap-1.5">
-                <span className="capitalize">{status.toLowerCase().replace('_', ' ')}</span>
-                <span className="text-[10px] font-mono text-rose-400 bg-rose-500/10 px-1.5 py-0.2 rounded border border-rose-500/20">
-                  {percent}%
-                </span>
-              </span>
-              <span className="text-[10px] text-zinc-400 font-mono flex items-center gap-1">
-                <Clock className="w-2.5 h-2.5" />
-                {formatEta(scanProgress.estimatedRemainingMs)}
+                <span className="capitalize">{display.label}</span>
+                {display.percent!==null&&<span className="text-[10px] font-mono text-rose-400">{display.percentText}</span>}
               </span>
             </div>
 
@@ -154,13 +122,13 @@ const GlobalTaskManagerWidgetComponent: React.FC = () => {
             <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden my-1">
               <div
                 className="h-full bg-gradient-to-r from-rose-600 to-pink-500 rounded-full transition-all duration-300"
-                style={{ width: `${percent}%` }}
+                style={{ width: `${display.percent??0}%` }}
               />
             </div>
 
             <div className="flex items-center justify-between text-[10px] text-zinc-400 font-mono">
-              <span>{metadataProcessed.toLocaleString()} / {videosFound.toLocaleString()} vids</span>
-              {speed > 0 && (
+              <span>{display.text}{display.failed?' · '+display.failed+' failed':''}</span>
+              {speed > 0 && !display.thumbs && !finished && (
                 <span className="text-emerald-400 flex items-center gap-0.5">
                   <Zap className="w-2.5 h-2.5" />
                   {speed} v/min
@@ -172,7 +140,7 @@ const GlobalTaskManagerWidgetComponent: React.FC = () => {
       </div>
 
       {/* Action Controls */}
-      {!isCompleted && (
+      {!finished && (
         <div className="flex items-center gap-1 pl-2 border-l border-white/10">
           {status === 'PAUSED' ? (
             <button
@@ -201,7 +169,7 @@ const GlobalTaskManagerWidgetComponent: React.FC = () => {
           </button>
         </div>
       )}
-    </div>
+    </div></div></div></div>
   );
 };
 

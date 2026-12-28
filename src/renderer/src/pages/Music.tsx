@@ -1,3 +1,4 @@
+import { isMusic } from '../../../shared/catalog';
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Music as MusicIcon, Search, X, FolderOpen } from 'lucide-react';
@@ -38,10 +39,8 @@ export default function Music() {
 
   // Filter Music media (mediaType === 'MUSIC_VIDEO' or mediaType === 'MUSIC' or fallback)
   const musicItems = useMemo(() => {
-    return mediaItems.filter(
-      (m) => m.mediaType === 'MUSIC_VIDEO' || m.mediaType === 'MUSIC' || m.type === 'MUSIC_VIDEO' || m.type === 'MUSIC'
-    );
-  }, [mediaItems]);
+    return mediaItems.filter(m=>activeProfile?.kind!=='study'&&m.profileId===activeProfile?.id&&isMusic(m));
+  },[mediaItems,activeProfile]);
 
   // Compute unique genres & resolutions
   const uniqueGenres = useMemo(() => {
@@ -181,7 +180,7 @@ export default function Music() {
           <CustomSelect
             options={sortOptions}
             value={sortBy}
-            onChange={(val) => setSortBy(val as any)}
+            onChange={(val) => setSortBy(val as typeof sortBy)}
             align="right"
           />
         </div>

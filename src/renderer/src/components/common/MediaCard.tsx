@@ -1,10 +1,12 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Play, Info, Heart, Check, Tag } from 'lucide-react';
 import { MediaItem, useMediaStore } from '../../stores/useMediaStore';
 import { usePlayerStore } from '../../stores/usePlayerStore';
 import { useProfileStore } from '../../stores/useProfileStore';
 import { getProfileConfig } from '../../config/profileConfig';
-import { cleanMediaTitle, formatDuration, parseFileName } from '../../utils/mediaUtils';
+import { calculateResumePercentage, getCleanMediaDisplayTitle } from '../../utils/upNextResolver';
+import { formatDuration, parseFileName } from '../../utils/mediaUtils';
+import { useLazyArtwork } from '../../utils/artworkCache';
 import MediaArtwork from './MediaArtwork';
 
 interface MediaCardProps {
@@ -26,45 +28,32 @@ export default function MediaCard({
   onContextMenu,
   onQuickTag
 }: MediaCardProps) {
-  const playVideo = usePlayerStore((state: any) => state.playVideo);
-  const toggleFavorite = useMediaStore((state: any) => state.toggleFavorite);
-  const activeProfile = useProfileStore((state: any) => state.activeProfile);
+  const playVideo = usePlayerStore((state) => state.playVideo);
+  const toggleFavorite = useMediaStore((state) => state.toggleFavorite);
+  const activeProfile = useProfileStore((state) => state.activeProfile);
   const profileConfig = useMemo(() => getProfileConfig(activeProfile), [activeProfile]);
   const isStudyProfile = profileConfig.branding.type === 'education';
 
-  const [localThumbnail, setLocalThumbnail] = useState<string | null>(item.posterPath || null);
   const [isHovered, setIsHovered] = useState(false);
 
-  // Auto-fetch or generate thumbnail if missing
-  useEffect(() => {
-    let isMounted = true;
-    if (item.posterPath) {
-      setLocalThumbnail(item.posterPath);
-    } else if (item.id && item.filePath && window.api?.getThumbnail) {
-      window.api.getThumbnail(item.id, item.filePath).then((thumbPath) => {
-        if (isMounted && thumbPath) {
-          setLocalThumbnail(thumbPath);
-        }
-      }).catch(() => { });
-    }
-    return () => {
-      isMounted = false;
-    };
-  }, [item.id, item.filePath, item.posterPath]);
+  const { ref: cardRef, state: artState, handleError: handleArtError } = useLazyArtwork<HTMLDivElement>({
+    profileId: item.profileId,
+    id: item.id,
+    filePath: item.filePath,
+    role: isStudyProfile ? 'cover' : 'poster',
+  });
+  const localThumbnail = artState.src;
 
   // Calculate playback progress
   const savedCurrentTime = item.watchHistory?.lastPosition || 0;
   const totalDuration = item.watchHistory?.duration || item.duration || 0;
-  const progressRatio = totalDuration > 0
-    ? Math.min(100, Math.max(0, (savedCurrentTime / totalDuration) * 100))
-    : 0;
-  const remainingSeconds = totalDuration > 0 ? totalDuration - savedCurrentTime : 999999;
+  const progressRatio = calculateResumePercentage(savedCurrentTime, totalDuration);
 
-  const isWatched = totalDuration > 0 && (progressRatio >= 95 || remainingSeconds <= 60);
+  const isWatched = Boolean(item.watchHistory?.completed);
   const isFavorite = Boolean(item.favorites);
 
   // Clean title & metadata
-  const displayTitle = cleanMediaTitle(item.title || item.fileName, isStudyProfile);
+  const displayTitle = getCleanMediaDisplayTitle(item, isStudyProfile);
   const displayYear = item.year;
   const displayResolution = item.resolution;
   const displayLanguage = parseFileName(item.title || item.fileName).language;
@@ -77,6 +66,7 @@ export default function MediaCard({
 
   return (
     <div
+      ref={cardRef}
       data-tour="video-card-first"
       onClick={() => onSelect(item)}
       onMouseEnter={() => setIsHovered(true)}
@@ -123,6 +113,7 @@ export default function MediaCard({
         className="absolute inset-0 w-full h-full"
         aspectRatio="fill"
         showBadges={false}
+        onImageError={handleArtError}
       />
 
       {/* Top Left Status Badge (if not showing checkbox) */}
@@ -162,7 +153,7 @@ export default function MediaCard({
         )}
         {item.tags && item.tags.length > 0 && (
           <div className="flex flex-wrap gap-1 mt-1 max-h-5 overflow-hidden">
-            {item.tags.slice(0, 2).map((vt: any) => (
+            {item.tags.slice(0, 2).map((vt) => (
               <span
                 key={vt.tag.id || vt.tag.name}
                 className="text-[8px] font-extrabold px-1.5 py-0.5 rounded bg-accent-subtle border border-accent-subtle text-accent uppercase tracking-wider"

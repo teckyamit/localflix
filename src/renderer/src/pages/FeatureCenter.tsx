@@ -1,3 +1,4 @@
+import { formatByteSize } from '../../../shared/format';
 import { useState, useMemo, useEffect } from 'react';
 import {
   Sparkles,
@@ -69,7 +70,24 @@ export default function FeatureCenter() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState<string>('All');
   const [copyStatus, setCopyStatus] = useState(false);
-  const [liveHubData, setLiveHubData] = useState<any>(null);
+  interface DeveloperHubTimelineEntry {
+    id: string;
+    timestamp?: string | number;
+    date?: string;
+    time?: string;
+    title?: string;
+    description?: string;
+    summary?: string;
+    impact?: string;
+  }
+  interface DeveloperHubLiveData {
+    features?: FeatureRecord[];
+    bugs?: (BugRecord & { summary?: string; tags?: string[] })[];
+    releaseNotesHistory?: typeof RELEASE_NOTES_HISTORY;
+    roadmap?: typeof ROADMAP_DATA;
+    timeline?: DeveloperHubTimelineEntry[];
+  }
+  const [liveHubData, setLiveHubData] = useState<DeveloperHubLiveData | null>(null);
 
   const fetchDocs = () => {
     if (window.api?.getDeveloperHubData) {
@@ -104,8 +122,7 @@ export default function FeatureCenter() {
 
   const formatStorage = (bytes: number) => {
     if (!bytes || bytes <= 0) return `${PROJECT_STATISTICS_DATA.totalStorageGB} GB`;
-    const gb = bytes / (1024 * 1024 * 1024);
-    return `${gb.toFixed(2)} GB`;
+    return formatByteSize(bytes);
   };
 
   // Copy build info helper
@@ -150,7 +167,7 @@ export default function FeatureCenter() {
 
   // Filter feature database
   const filteredFeatures = useMemo(() => {
-    return activeFeatures.filter((feat: any) => {
+    return activeFeatures.filter((feat: FeatureRecord & { tags?: string[] }) => {
       const matchesSearch =
         searchQuery === '' ||
         feat.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -162,7 +179,7 @@ export default function FeatureCenter() {
 
   // Filter bug tracker
   const filteredBugs = useMemo(() => {
-    return activeBugs.filter((bug: any) => {
+    return activeBugs.filter((bug: BugRecord & { summary?: string; tags?: string[] }) => {
       const matchesSearch =
         searchQuery === '' ||
         (bug.summary || bug.title || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -320,9 +337,9 @@ export default function FeatureCenter() {
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-bold text-white flex items-center gap-2">
               <Rocket className="w-5 h-5 text-rose-500" />
-              Version 1.0.0 Enterprise Highlights
+              Version {APP_VERSION_INFO.version} Highlights
             </h2>
-            <span className="text-xs font-mono text-zinc-400">Released July 22, 2026</span>
+            <span className="text-xs font-mono text-zinc-400">Released {APP_VERSION_INFO.releaseDate}</span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -347,7 +364,7 @@ export default function FeatureCenter() {
               </div>
               <h3 className="font-bold text-white text-base">Node Event Loop Protection</h3>
               <p className="text-xs text-zinc-400 leading-relaxed">
-                Node.js main thread event loop delay sampling (&lt;15ms lag). Prevents Windows OS from ever displaying "Not Responding" dialogs under heavy workloads.
+                Node.js main thread event loop delay sampling (&lt;15ms lag). Prevents Windows OS from ever displaying &quot;Not Responding&quot; dialogs under heavy workloads.
               </p>
               <div className="flex items-center gap-2 pt-2 border-t border-white/5 text-[10px] text-zinc-500">
                 <span>Category: <strong className="text-zinc-300">Performance</strong></span>
@@ -831,7 +848,7 @@ export default function FeatureCenter() {
           </h2>
 
           <div className="space-y-4 border-l-2 border-rose-500/30 pl-6 ml-2">
-            {(activeTimeline.length > 0 ? activeTimeline : DEVELOPMENT_JOURNAL).map((entry: any) => (
+            {(activeTimeline.length > 0 ? activeTimeline : DEVELOPMENT_JOURNAL).map((entry: DeveloperHubTimelineEntry) => (
               <div key={entry.id} className="relative space-y-1">
                 <div className="absolute -left-[31px] top-1 w-3.5 h-3.5 rounded-full bg-rose-500 border-4 border-zinc-950" />
                 <span className="text-[10px] font-mono text-zinc-500">{entry.timestamp ? new Date(entry.timestamp).toLocaleString() : `${entry.date} at ${entry.time}`}</span>

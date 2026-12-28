@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { Play } from 'lucide-react';
 import { VideoRecord } from '../App';
 import { cleanMovieTitle } from '../utils/mediaUtils';
+import { useLazyArtwork } from '../utils/artworkCache';
 import MediaArtwork from './common/MediaArtwork';
 
 interface VideoCardProps {
@@ -11,27 +12,19 @@ interface VideoCardProps {
 }
 
 export const VideoCard: React.FC<VideoCardProps> = ({ video, onPlay }) => {
-  const [localThumbnail, setLocalThumbnail] = useState<string | null>(null);
-
-  useEffect(() => {
-    let isMounted = true;
-    if (video.id && video.path && window.api?.getThumbnail) {
-      window.api.getThumbnail(video.id, video.path).then((thumbPath) => {
-        if (isMounted && thumbPath) {
-          setLocalThumbnail(thumbPath);
-        }
-      }).catch(() => {});
-    }
-    return () => {
-      isMounted = false;
-    };
-  }, [video.id, video.path]);
+  const { ref: cardRef, state: artState, handleError: handleArtError } = useLazyArtwork<HTMLDivElement>({
+    id: video.id || '',
+    filePath: video.path,
+    role: 'poster',
+  });
+  const localThumbnail = artState.src;
 
   const extClean = video.extension ? video.extension.replace('.', '').toUpperCase() : 'VIDEO';
   const displayTitle = cleanMovieTitle(video.title);
 
   return (
     <div
+      ref={cardRef}
       onClick={() => onPlay(video)}
       className="relative flex-none w-40 sm:w-44 h-60 sm:h-64 rounded-2xl overflow-hidden group cursor-pointer border border-zinc-805 bg-zinc-900 transition-all duration-300 select-none shadow-xl hover:scale-105 hover:border-zinc-700 hover:shadow-2xl"
     >
@@ -42,6 +35,7 @@ export const VideoCard: React.FC<VideoCardProps> = ({ video, onPlay }) => {
         className="absolute inset-0 w-full h-full"
         aspectRatio="fill"
         showBadges={false}
+        onImageError={handleArtError}
       />
 
       {/* Top Right File Extension Badge */}

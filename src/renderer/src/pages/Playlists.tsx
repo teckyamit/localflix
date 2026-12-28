@@ -1,3 +1,7 @@
+import { formatByteSize } from '../../../shared/format';
+import {StudyPlaylistControls} from '../components/StudyPlaylistControls';
+import {resumable} from '../../../shared/catalog';
+import {available} from '../stores/useMediaStore';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   Play, Pause, Plus, Download, Upload, Pin, Heart, Trash2, Copy, Edit2, 
@@ -8,11 +12,12 @@ import {
 } from 'lucide-react';
 import { useMediaStore, Playlist, MediaItem, mapDbVideoToMediaItem } from '../stores/useMediaStore';
 import { useProfileStore } from '../stores/useProfileStore';
-import { getProfileConfig } from '../config/profileConfig';
+import { useProfileConfig } from '../hooks/useProfileConfig';
 import { usePlayerStore } from '../stores/usePlayerStore';
 import { useToastStore } from '../stores/useToastStore';
 import ContextMenu, { ContextMenuItem } from '../components/ContextMenu';
 import { parseFileName, getSubjectColorTheme, parseCourseLessonInfo } from '../utils/mediaUtils';
+import { useLazyArtwork } from '../utils/artworkCache';
 import MediaArtwork from '../components/common/MediaArtwork';
 import EmptyState from '../components/common/EmptyState';
 import CustomSelect, { SelectOption } from '../components/common/CustomSelect';
@@ -36,26 +41,39 @@ const getGenreChipStyle = (genreName: string) => {
   return 'bg-zinc-800/80 border border-zinc-700/50 text-zinc-400';
 };
 
+type PlaylistVideoEntry = MediaItem & {
+  size?: number;
+  dateAdded?: string;
+  genres?: string;
+  order?: number;
+};
+
+type PlaylistEntryInput = { video?: PlaylistVideoEntry; order?: number } | PlaylistVideoEntry;
+
+function unwrapPlaylistVideo(entry: PlaylistEntryInput): PlaylistVideoEntry | undefined {
+  return 'video' in entry && entry.video ? entry.video : (entry as PlaylistVideoEntry);
+}
+
 // Dynamic Cover Collage Generator Component with Subject Color system fallback
 interface PlaylistCoverCollageProps {
-  videos: any[];
+  videos: PlaylistEntryInput[];
   size?: 'small' | 'large';
   playlistId: string;
-  coverArtTrigger?: number;
   playlistName?: string;
 }
 
-export function PlaylistCoverCollage({ videos, size = 'large', playlistId, coverArtTrigger, playlistName }: PlaylistCoverCollageProps) {
+export function PlaylistCoverCollage({ videos, size = 'large', playlistId, playlistName }: PlaylistCoverCollageProps) {
   const containerClass = size === 'large'
     ? 'w-40 h-40 rounded-2xl shadow-xl overflow-hidden relative flex-shrink-0 border border-zinc-800'
     : 'w-11 h-11 rounded-lg overflow-hidden relative flex-shrink-0 border border-zinc-800';
 
   const customCover = useMemo(() => {
     return typeof localStorage !== 'undefined' ? localStorage.getItem(`playlist-cover-${playlistId}`) : null;
-  }, [playlistId, coverArtTrigger]);
+  }, [playlistId]);
 
   const subjectTheme = useMemo(() => getSubjectColorTheme(playlistName), [playlistName]);
 
+  const activeProfile = useProfileStore(state => state.activeProfile);
   if (customCover) {
     return (
       <div className={`${containerClass} bg-zinc-950`}>
@@ -64,16 +82,16 @@ export function PlaylistCoverCollage({ videos, size = 'large', playlistId, cover
     );
   }
 
-  const itemsWithThumbs = (videos || []).filter((vItem: any) => {
-    const vid = vItem?.video || vItem;
+  const itemsWithThumbs = (videos || []).filter((vItem) => {
+    const vid = unwrapPlaylistVideo(vItem);
     return Boolean(vid?.posterPath || vid?.thumbnail);
   });
 
   if (itemsWithThumbs.length >= 4) {
     return (
       <div className={`${containerClass} bg-zinc-950 grid grid-cols-2 grid-rows-2 gap-[1px]`}>
-        {itemsWithThumbs.slice(0, 4).map((vItem: any, idx: number) => {
-          const vid = vItem?.video || vItem;
+        {itemsWithThumbs.slice(0, 4).map((vItem, idx: number) => {
+          const vid = unwrapPlaylistVideo(vItem);
           return (
             <MediaArtwork
               key={idx}
@@ -91,7 +109,7 @@ export function PlaylistCoverCollage({ videos, size = 'large', playlistId, cover
   }
 
   if (itemsWithThumbs.length > 0) {
-    const first = itemsWithThumbs[0]?.video || itemsWithThumbs[0];
+    const first = unwrapPlaylistVideo(itemsWithThumbs[0]);
     return (
       <div className={`${containerClass} bg-zinc-950`}>
         <MediaArtwork
@@ -106,10 +124,9 @@ export function PlaylistCoverCollage({ videos, size = 'large', playlistId, cover
     );
   }
 
-  const activeProfile = useProfileStore((state: any) => state.activeProfile);
   const isStudyProfile = Boolean(
     activeProfile &&
-    (activeProfile.name?.toLowerCase().includes('study') || activeProfile.id === 'study')
+    activeProfile.kind==='study'
   );
 
   if (isStudyProfile) {
@@ -149,7 +166,7 @@ export function PlaylistCoverCollage({ videos, size = 'large', playlistId, cover
 
 // Media Row Component (height 90px tabular design)
 interface PlaylistVideoRowProps {
-  video: any;
+  video: PlaylistVideoEntry;
   idx: number;
   draggedIndex: number | null;
   sortOption: SortOption;
@@ -166,7 +183,7 @@ interface PlaylistVideoRowProps {
   onWatchAgain: () => void;
 }
 
-const PlaylistVideoRow: React.FC<PlaylistVideoRowProps> = React.memo(({
+const PlaylistVideoRow = React.memo(function PlaylistVideoRow({
   video,
   idx,
   draggedIndex,
@@ -182,20 +199,14 @@ const PlaylistVideoRow: React.FC<PlaylistVideoRowProps> = React.memo(({
   onDoubleClick,
   onContextMenu,
   onWatchAgain
-}) => {
-  const [localThumbnail, setLocalThumbnail] = useState<string | null>(null);
-
-  useEffect(() => {
-    let isMounted = true;
-    if (video.id && video.filePath && window.api?.getThumbnail) {
-      window.api.getThumbnail(video.id, video.filePath).then((thumbPath) => {
-        if (isMounted && thumbPath) {
-          setLocalThumbnail(thumbPath);
-        }
-      }).catch(() => {});
-    }
-    return () => { isMounted = false; };
-  }, [video.id, video.filePath]);
+}: PlaylistVideoRowProps) {
+  const { ref: rowRef, state: artState, handleError: handleArtError } = useLazyArtwork<HTMLDivElement>({
+    profileId: video.profileId,
+    id: video.id,
+    filePath: video.filePath,
+    role: isStudyProfile ? 'cover' : 'poster',
+  });
+  const localThumbnail = artState.src;
 
   const parsed = parseFileName(video.title || video.fileName);
   const courseInfo = useMemo(() => parseCourseLessonInfo(video.title || video.fileName), [video.title, video.fileName]);
@@ -216,14 +227,13 @@ const PlaylistVideoRow: React.FC<PlaylistVideoRowProps> = React.memo(({
     resumePosition = history.lastPosition || 0;
     const dur = history.duration || duration || 0;
     watchPercentage = dur > 0 ? Math.round((resumePosition / dur) * 100) : 0;
-    const remaining = dur > 0 ? dur - resumePosition : 999999;
-    isCompleted = history.completed || (dur > 0 && (watchPercentage >= 95 || remaining <= 60));
+    isCompleted = Boolean(history.completed);
   }
 
   let status = 'Not Started';
   if (isCompleted) {
     status = 'Completed';
-  } else if (resumePosition > 5) {
+  } else if (resumePosition > 0) {
     status = 'In Progress';
   }
 
@@ -263,7 +273,7 @@ const PlaylistVideoRow: React.FC<PlaylistVideoRowProps> = React.memo(({
   const displayTags = useMemo(() => {
     const tagsList: string[] = [];
     if (video.tags && video.tags.length > 0) {
-      video.tags.forEach((vt: any) => tagsList.push(vt.tag.name));
+      video.tags.forEach((vt) => tagsList.push(vt.tag.name));
     } else if (video.genres) {
       video.genres.split(',').forEach((g: string) => tagsList.push(g.trim()));
     }
@@ -272,6 +282,7 @@ const PlaylistVideoRow: React.FC<PlaylistVideoRowProps> = React.memo(({
 
   return (
     <div
+      ref={rowRef}
       onClick={onClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
@@ -306,6 +317,7 @@ const PlaylistVideoRow: React.FC<PlaylistVideoRowProps> = React.memo(({
             className="w-full h-full"
             aspectRatio="fill"
             showBadges={false}
+            onImageError={handleArtError}
           />
         </div>
       </div>
@@ -344,7 +356,7 @@ const PlaylistVideoRow: React.FC<PlaylistVideoRowProps> = React.memo(({
             </span>
           )}
           <span className="text-[9px] font-black tracking-wide uppercase px-1.5 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-850/40">
-            {formatBytes(video.fileSize || video.size)}
+            {formatBytes(video.fileSize || video.size || 0)}
           </span>
         </div>
       </div>
@@ -458,17 +470,7 @@ const PlaylistVideoRow: React.FC<PlaylistVideoRowProps> = React.memo(({
 
 export default function Playlists() {
   const activeProfile = useProfileStore((state) => state.activeProfile);
-  const [configVersion, setConfigVersion] = useState(0);
-
-  useEffect(() => {
-    const handleConfigUpdate = () => setConfigVersion((v) => v + 1);
-    window.addEventListener('profile-config-updated', handleConfigUpdate);
-    return () => window.removeEventListener('profile-config-updated', handleConfigUpdate);
-  }, []);
-
-  const profileConfig = useMemo(() => {
-    return getProfileConfig(activeProfile);
-  }, [activeProfile, configVersion]);
+  const profileConfig = useProfileConfig(activeProfile);
 
   const isStudyProfile = profileConfig.branding.type === 'education';
 
@@ -563,9 +565,9 @@ export default function Playlists() {
   // Right-click context menus
   const [playlistContextMenu, setPlaylistContextMenu] = useState<{ x: number; y: number; playlist: Playlist } | null>(null);
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
-  const [inspectVideo, setInspectVideo] = useState<any | null>(null);
+  const [inspectVideo, setInspectVideo] = useState<PlaylistVideoEntry | null>(null);
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
-  const [videoContextMenu, setVideoContextMenu] = useState<{ x: number; y: number; video: any } | null>(null);
+  const [videoContextMenu, setVideoContextMenu] = useState<{ x: number; y: number; video: PlaylistVideoEntry } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -582,7 +584,7 @@ export default function Playlists() {
 
   // Set default selection on load
   useEffect(() => {
-    if (activePlaylist && !selectedPlaylistId) {
+    if (activePlaylist && activePlaylist.id!==selectedPlaylistId) {
       setSelectedPlaylistId(activePlaylist.id);
     }
   }, [activePlaylist, selectedPlaylistId, setSelectedPlaylistId]);
@@ -591,8 +593,8 @@ export default function Playlists() {
   const playlistVideos = useMemo(() => {
     if (!activePlaylist) return [];
 
-    const isSmart = activePlaylist.description?.startsWith('[Smart:');
-    let rawList: any[] = [];
+    const isSmart = !activePlaylist.studySource && activePlaylist.description?.startsWith('[Smart:');
+    let rawList: { video: PlaylistVideoEntry; order: number }[] = [];
 
     if (isSmart) {
       const smartType = activePlaylist.description?.match(/\[Smart:([a-zA-Z]+)\]/)?.[1];
@@ -616,13 +618,7 @@ export default function Playlists() {
         });
         sourceVideos = sourceVideos.slice(0, 25);
       } else if (smartType === 'Completed') {
-        sourceVideos = sourceVideos.filter(v => {
-          const pos = v.watchHistory?.lastPosition || 0;
-          const dur = v.watchHistory?.duration || v.duration || 0;
-          const pct = dur > 0 ? (pos / dur) * 100 : 0;
-          const rem = dur > 0 ? (dur - pos) : 999999;
-          return dur > 0 && (pct >= 95 || rem <= 60);
-        });
+        sourceVideos = sourceVideos.filter(v=>v.watchHistory?.completed);
       }
 
       // Map to target shape
@@ -639,8 +635,8 @@ export default function Playlists() {
     }
 
     // 1. Map videos to raw details standard shape
-    let items = rawList.map((pv) => {
-      const dbVideo = pv.video as any;
+    let items: PlaylistVideoEntry[] = rawList.map((pv): PlaylistVideoEntry | null => {
+      const dbVideo = pv.video;
       if (!dbVideo) return null;
       
       // Standardize watchHistory from array/object to single object or null
@@ -679,7 +675,7 @@ export default function Playlists() {
         fileName: dbVideo.filePath.split('\\').pop() || dbVideo.filePath.split('/').pop() || '',
         fileSize: dbVideo.size || dbVideo.fileSize || 0,
         size: dbVideo.size || dbVideo.fileSize || 0,
-        type: 'MOVIE',
+        type: dbVideo.type || dbVideo.mediaType,
         posterPath: dbVideo.thumbnail || undefined,
         resolution: dbVideo.resolution,
         createdAt: dbVideo.createdAt ? new Date(dbVideo.createdAt).toISOString() : undefined,
@@ -688,7 +684,7 @@ export default function Playlists() {
         favorites: favObj,
         order: pv.order
       };
-    }).filter(Boolean);
+    }).filter((item): item is PlaylistVideoEntry => item !== null);
 
     // 2. Filter by Search input query
     if (searchQuery) {
@@ -701,37 +697,11 @@ export default function Playlists() {
 
     // 3. Filter by Active Filter status chip selection
     if (activeFilter === 'completed') {
-      items = items.filter((item) => {
-        const history = item.watchHistory;
-        if (!history) return false;
-        const resumePos = history.lastPosition || 0;
-        const dur = history.duration || item.duration || 0;
-        const pct = dur > 0 ? (resumePos / dur) * 100 : 0;
-        const remaining = dur > 0 ? dur - resumePos : 999999;
-        return history.completed || (dur > 0 && (pct >= 95 || remaining <= 60));
-      });
-    } else if (activeFilter === 'in_progress') {
-      items = items.filter((item) => {
-        const history = item.watchHistory;
-        if (!history) return false;
-        const resumePos = history.lastPosition || 0;
-        const dur = history.duration || item.duration || 0;
-        const pct = dur > 0 ? (resumePos / dur) * 100 : 0;
-        const remaining = dur > 0 ? dur - resumePos : 999999;
-        const isCompleted = history.completed || (dur > 0 && (pct >= 95 || remaining <= 60));
-        return resumePos > 5 && !isCompleted;
-      });
-    } else if (activeFilter === 'not_started') {
-      items = items.filter((item) => {
-        const history = item.watchHistory;
-        if (!history) return true;
-        const resumePos = history.lastPosition || 0;
-        const dur = history.duration || item.duration || 0;
-        const pct = dur > 0 ? (resumePos / dur) * 100 : 0;
-        const remaining = dur > 0 ? dur - resumePos : 999999;
-        const isCompleted = history.completed || (dur > 0 && (pct >= 95 || remaining <= 60));
-        return resumePos <= 5 && !isCompleted;
-      });
+      items=items.filter(v=>v.watchHistory?.completed);
+    } else if(activeFilter==='in_progress'){
+      items=items.filter(resumable);
+    } else if(activeFilter==='not_started'){
+      items=items.filter(v=>!v.watchHistory?.completed&&!v.watchHistory?.lastPosition);
     } else if (activeFilter === 'favorites') {
       items = items.filter((item) => Boolean(item.favorites));
     }
@@ -812,6 +782,7 @@ export default function Playlists() {
       console.info(`[Playlist Navigation] No playlist loaded`);
       document.title = 'LocalFlix - Playlists';
     }
+    return () => { document.title = 'LocalFlix'; };
   }, [activePlaylist]);
 
   useEffect(() => {
@@ -831,7 +802,7 @@ export default function Playlists() {
     const rawVideos = activePlaylist?.videos || [];
 
     for (const pv of rawVideos) {
-      const v = pv.video as any;
+      const v = pv.video as PlaylistVideoEntry | undefined;
       if (!v) continue;
       totalDuration += v.duration || 0;
       totalSize += v.size || v.fileSize || 0;
@@ -843,14 +814,11 @@ export default function Playlists() {
 
       if (historyObj) {
         const resumePos = historyObj.lastPosition || 0;
-        const dur = historyObj.duration || v.duration || 0;
-        const pct = dur > 0 ? (resumePos / dur) * 100 : 0;
-        const remaining = dur > 0 ? dur - resumePos : 999999;
-        const isCompleted = historyObj.completed || (dur > 0 && (pct >= 95 || remaining <= 60));
+        const isCompleted = historyObj.completed;
 
         if (isCompleted) {
           completed++;
-        } else if (resumePos > 5) {
+        } else if (resumePos > 0) {
           inProgress++;
         } else {
           notStarted++;
@@ -892,24 +860,14 @@ export default function Playlists() {
     const lastStudied = studiedList.length > 0 ? studiedList[0] : null;
 
     // 2. Current or Next Lesson Up
-    let currentNextLesson: { item: any; status: 'In Progress' | 'Next Lesson' | 'Completed' } | null = null;
+    let currentNextLesson: { item: PlaylistVideoEntry; status: 'In Progress' | 'Next Lesson' | 'Completed' } | null = null;
 
-    const inProgressItem = playlistVideos.find((v) => {
-      const pos = v.watchHistory?.lastPosition || 0;
-      const dur = v.duration || v.watchHistory?.duration || 0;
-      const pct = dur > 0 ? (pos / dur) * 100 : 0;
-      return pos > 5 && pct < 95;
-    });
+    const inProgressItem=playlistVideos.find(v=>available(v)&&resumable(v));
 
     if (inProgressItem) {
       currentNextLesson = { item: inProgressItem, status: 'In Progress' };
     } else {
-      const unwatchedItem = playlistVideos.find((v) => {
-        const pos = v.watchHistory?.lastPosition || 0;
-        const dur = v.duration || v.watchHistory?.duration || 0;
-        const pct = dur > 0 ? (pos / dur) * 100 : 0;
-        return pct < 95;
-      });
+      const unwatchedItem=playlistVideos.find(v=>available(v)&&!v.watchHistory?.completed);
       if (unwatchedItem) {
         currentNextLesson = { item: unwatchedItem, status: 'Next Lesson' };
       } else if (playlistVideos.length > 0) {
@@ -922,7 +880,7 @@ export default function Playlists() {
     playlistVideos.forEach((v) => {
       const pos = v.watchHistory?.lastPosition || 0;
       const dur = v.duration || v.watchHistory?.duration || 0;
-      const isDone = dur > 0 && (((pos / dur) * 100) >= 95 || (dur - pos) <= 60);
+      const isDone = v.watchHistory?.completed;
       if (!isDone) {
         remainingDuration += Math.max(0, dur - pos);
       }
@@ -969,7 +927,7 @@ export default function Playlists() {
     });
   };
 
-  const handleVideoContextMenu = (e: React.MouseEvent, video: any) => {
+  const handleVideoContextMenu = (e: React.MouseEvent, video: PlaylistVideoEntry) => {
     e.preventDefault();
     e.stopPropagation();
     setVideoContextMenu({
@@ -992,18 +950,17 @@ export default function Playlists() {
     if (draggedIndex === null || draggedIndex === targetIndex || !activePlaylist || !activePlaylist.videos) return;
 
     const reorderedVideos = [...activePlaylist.videos].sort((a, b) => a.order - b.order);
-    const [movedVideo] = reorderedVideos.splice(draggedIndex, 1);
-    reorderedVideos.splice(targetIndex, 0, movedVideo);
+    const from=reorderedVideos.findIndex(v=>v.video.id===playlistVideos[draggedIndex]?.id);
+    const to=reorderedVideos.findIndex(v=>v.video.id===playlistVideos[targetIndex]?.id);
+    if(from<0||to<0)return;
+    const [movedVideo] = reorderedVideos.splice(from, 1);
+    reorderedVideos.splice(to, 0, movedVideo);
 
     const videoOrders = reorderedVideos.map((pv, idx) => ({
       videoId: pv.video.id,
       order: idx
     }));
 
-    activePlaylist.videos = reorderedVideos.map((pv, idx) => ({
-      ...pv,
-      order: idx
-    }));
 
     await updatePlaylistOrder(activePlaylist.id, videoOrders);
     setDraggedIndex(null);
@@ -1023,24 +980,23 @@ export default function Playlists() {
       order: idx
     }));
     
-    activePlaylist.videos = reordered.map((pv, idx) => ({
-      ...pv,
-      order: idx
-    }));
     
     await updatePlaylistOrder(activePlaylist.id, videoOrders);
     await fetchPlaylists();
   };
 
+  const studyQueueId=isStudyProfile && sortOption==='custom' && sortAsc && !searchQuery && activePlaylist?.videos?.length===playlistVideos.length ? activePlaylist?.id : undefined;
   const handlePlaylistPlayAll = () => {
     if (!activePlaylist || !playlistVideos.length) return;
-    const queue = playlistVideos.map(mapDbVideoToMediaItem);
-    playVideo(queue[0], queue);
+    const queue = playlistVideos.map(mapDbVideoToMediaItem).filter(available);
+    if(!queue.length)return;
+    playVideo(queue[0], queue,{mode:'resume',studyPlaylistId:studyQueueId});
   };
 
   const handlePlaylistShuffle = () => {
     if (!activePlaylist || !playlistVideos.length) return;
-    const queue = playlistVideos.map(mapDbVideoToMediaItem);
+    const queue = playlistVideos.map(mapDbVideoToMediaItem).filter(available);
+    if(!queue.length)return;
     
     const shuffled = [...queue];
     for (let i = shuffled.length - 1; i > 0; i--) {
@@ -1087,8 +1043,8 @@ export default function Playlists() {
         icon: <Play className="w-3.5 h-3.5 fill-current" />,
         onClick: () => {
           if (playlist.videos && playlist.videos.length > 0) {
-            const list = playlist.videos.sort((a,b) => a.order - b.order).map(pv => mapDbVideoToMediaItem(pv.video));
-            playVideo(list[0], list);
+            const list = [...playlist.videos].sort((a,b) => a.order - b.order).map(pv => mapDbVideoToMediaItem(pv.video));
+            playVideo(list[0], list,{mode:'resume',studyPlaylistId:activeProfile?.kind==='study'?playlist.id:undefined});
           }
         }
       },
@@ -1130,7 +1086,7 @@ export default function Playlists() {
         label: 'Delete Playlist',
         icon: <Trash2 className="w-3.5 h-3.5" />,
         onClick: () => {
-          if (confirm(`Are you sure you want to delete "${playlist.name}"?`)) {
+          if (confirm(playlist.studySource ? "Delete this playlist? Your original videos, registered folder and learning progress will remain available." : `Are you sure you want to delete "${playlist.name}"?`)) {
             deletePlaylist(playlist.id);
             if (selectedPlaylistId === playlist.id) {
               setSelectedPlaylistId(null);
@@ -1141,10 +1097,10 @@ export default function Playlists() {
     ];
   };
 
-  const handleRowPlay = (video: any, resume: boolean) => {
+  const handleRowPlay = (video: PlaylistVideoEntry, resume: boolean) => {
     const mapped = mapDbVideoToMediaItem(video);
     const mappedQueue = playlistVideos.map(mapDbVideoToMediaItem);
-    playVideo(mapped, mappedQueue, { mode: resume ? 'resume' : 'beginning' });
+    playVideo(mapped, mappedQueue, { mode: resume ? 'resume' : 'beginning',studyPlaylistId:studyQueueId });
   };
 
   const getVideoContextMenuItems = (): ContextMenuItem[] => {
@@ -1271,7 +1227,7 @@ export default function Playlists() {
                 {/* Cover Collage art (Entertainment Profile Only) */}
                 {!isStudyProfile && (
                   <div className="relative group/cover cursor-pointer shadow-lg rounded-2xl overflow-hidden shrink-0 border border-app-border" onClick={handleCoverUploadClick}>
-                    <PlaylistCoverCollage videos={activePlaylist.videos || []} size="large" playlistId={activePlaylist.id} coverArtTrigger={coverArtTrigger} playlistName={activePlaylist.name} />
+                    <PlaylistCoverCollage videos={activePlaylist.videos || []} size="large" playlistId={activePlaylist.id} key={coverArtTrigger} playlistName={activePlaylist.name} />
                     <div className="absolute bottom-3 left-1/2 -translate-x-1/2 bg-black/65 backdrop-blur-sm text-[9px] font-black uppercase text-zinc-200 py-1.5 px-3 rounded-full border border-app-border flex items-center gap-1.5 opacity-0 group-hover/cover:opacity-100 transition-opacity">
                       <Edit2 className="w-3 h-3" />
                       <span>Edit Cover</span>
@@ -1422,8 +1378,9 @@ export default function Playlists() {
                         onClick={() => {
                           if (isStudyProfile && learningAnalytics.currentNextLesson?.item) {
                             const mapped = mapDbVideoToMediaItem(learningAnalytics.currentNextLesson.item);
-                            const queue = playlistVideos.map(mapDbVideoToMediaItem);
-                            playVideo(mapped, queue, { mode: 'resume' });
+                            const queue = playlistVideos.map(mapDbVideoToMediaItem).filter(available);
+    if(!queue.length)return;
+                            playVideo(mapped, queue, { mode: 'resume',studyPlaylistId:studyQueueId });
                           } else {
                             handlePlaylistPlayAll();
                           }
@@ -1519,7 +1476,7 @@ export default function Playlists() {
                     countVal = playlistStats.completed;
                   } else if (statusKey === 'favorites') {
                     labelText = 'Favorites';
-                    const favCount = (activePlaylist.videos || []).filter((v: any) => v.video?.favorites || (v.video as any)?.favorites?.length > 0).length;
+                    const favCount = (activePlaylist.videos || []).filter(v => v.video?.favorites).length;
                     countVal = favCount;
                   } else if (statusKey === 'not_started') {
                     labelText = isStudyProfile ? 'Not Started' : 'Unwatched';
@@ -1614,7 +1571,7 @@ export default function Playlists() {
                     fetchPlaylists={fetchPlaylists}
                     isSelected={selectedRowId === video.id}
                     onClick={() => setSelectedRowId(video.id)}
-                    onDoubleClick={() => handleRowPlay(video, video.watchHistory && video.watchHistory.lastPosition > 5 && !video.watchHistory.completed)}
+                    onDoubleClick={() => handleRowPlay(video, Boolean(video.watchHistory && video.watchHistory.lastPosition > 5 && !video.watchHistory.completed))}
                     onContextMenu={(e) => handleVideoContextMenu(e, video)}
                     onWatchAgain={() => handleRowPlay(video, false)}
                   />
@@ -1674,7 +1631,7 @@ export default function Playlists() {
               <button className="text-zinc-500 hover:text-white transition-colors">
                 <Shuffle className="w-3.5 h-3.5" />
               </button>
-              <button onClick={playPrevious} className="text-zinc-400 hover:text-white transition-colors active:scale-90" title="Previous Video">
+              <button onClick={() => playPrevious()} className="text-zinc-400 hover:text-white transition-colors active:scale-90" title="Previous Video">
                 <SkipBack className="w-4 h-4 fill-current" />
               </button>
               
@@ -1686,7 +1643,7 @@ export default function Playlists() {
                 {isPlaying ? <Pause className="w-4.5 h-4.5 fill-black text-black" /> : <Play className="w-4.5 h-4.5 fill-black text-black translate-x-0.5" />}
               </button>
 
-              <button onClick={playNext} className="text-zinc-400 hover:text-white transition-colors active:scale-90" title="Next Video">
+              <button onClick={() => playNext()} className="text-zinc-400 hover:text-white transition-colors active:scale-90" title="Next Video">
                 <SkipForward className="w-4 h-4 fill-current" />
               </button>
               
@@ -1793,6 +1750,7 @@ export default function Playlists() {
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-zinc-900 border border-zinc-805 rounded-2xl overflow-hidden p-6 space-y-4 shadow-2xl">
             <h3 className="text-base font-bold text-white font-outfit">Edit Playlist Details</h3>
+            <StudyPlaylistControls id={showRenameModal} onReset={()=>{setSortOption('custom');setSortAsc(true)}}/>
             <div className="space-y-3 text-xs">
               <div>
                 <label className="text-zinc-555 block mb-1 font-bold uppercase tracking-wider text-[9px]">Playlist Name</label>
@@ -1953,7 +1911,7 @@ function DetailModal({ item, onClose }: { item: MediaItem; onClose: () => void }
                 {item.fileName}
               </span>
               <span className="text-zinc-400 font-mono text-[10px]">
-                Size: {(item.fileSize / (1024 * 1024 * 1024)).toFixed(2)} GB
+                Size: {formatByteSize(item.fileSize)}
               </span>
             </div>
           </div>
@@ -1980,7 +1938,7 @@ function MoviePickerModal({ onClose, activePlaylist }: MoviePickerModalProps) {
   
   const addToast = useToastStore((state) => state.addToast);
   const activeProfile = useProfileStore((state) => state.activeProfile);
-  const profileConfig = getProfileConfig(activeProfile);
+  const profileConfig = useProfileConfig(activeProfile);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGenre, setSelectedGenre] = useState('All');
@@ -1996,7 +1954,7 @@ function MoviePickerModal({ onClose, activePlaylist }: MoviePickerModalProps) {
 
   // Filter out movies already in the playlist
   const existingVideoIds = useMemo(() => {
-    return new Set((activePlaylist.videos || []).map((v: any) => v.video?.id).filter(Boolean));
+    return new Set((activePlaylist.videos || []).map(v => v.video?.id).filter(Boolean));
   }, [activePlaylist]);
 
   const addableMovies = useMemo(() => {
@@ -2181,13 +2139,13 @@ function MoviePickerModal({ onClose, activePlaylist }: MoviePickerModalProps) {
         setImportStatus('Adding newly scanned items to playlist...');
         const updatedItems = await window.api.getLibrary();
         const folderNormalized = folderPath.replace(/\\/g, '/');
-        const folderVideos = updatedItems.filter((item: any) => {
+        const folderVideos = updatedItems.filter((item) => {
           const itemNormalized = item.filePath.replace(/\\/g, '/');
           return itemNormalized.startsWith(folderNormalized);
         });
         
         if (folderVideos.length > 0) {
-          const newIds = folderVideos.map((v: any) => v.id);
+          const newIds = folderVideos.map((v) => v.id);
           await addVideosToPlaylist(activePlaylist.id, newIds);
           addToast(`Scanned and added ${folderVideos.length} movie(s) from folder.`, 'success');
           onClose();
@@ -2364,9 +2322,9 @@ function MoviePickerModal({ onClose, activePlaylist }: MoviePickerModalProps) {
                 if (movie.watchHistory) {
                   const lastPos = movie.watchHistory.lastPosition || 0;
                   const dur = movie.watchHistory.duration || movie.duration || 0;
-                  if (dur > 0 && lastPos > 5 && !movie.watchHistory.completed) {
+                  if (dur > 0 && lastPos > 0 && !movie.watchHistory.completed) {
                     progressPercent = Math.round((lastPos / dur) * 100);
-                    if (progressPercent < 95) {
+                    if (!movie.watchHistory.completed) {
                       resumeText = `Resume progress: ${progressPercent}%`;
                     }
                   }
@@ -2441,7 +2399,7 @@ function MoviePickerModal({ onClose, activePlaylist }: MoviePickerModalProps) {
                           )}
                         </div>
 
-                        {progressPercent > 0 && progressPercent < 95 && (
+                        {progressPercent > 0 && !movie.watchHistory?.completed && (
                           <div className="w-24 bg-zinc-800 rounded-full h-0.8 mt-1 overflow-hidden">
                             <div className="h-full bg-amber-500" style={{ width: `${progressPercent}%` }} />
                           </div>

@@ -1,3 +1,7 @@
+import { useAvailability } from '../hooks/useAvailability';
+import { category, isMusic, resumable } from '../../../shared/catalog';
+import { getCleanMediaDisplayTitle } from '../utils/upNextResolver';
+import { formatDisplayTitle } from '../../../shared/displayTitle';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { Search as SearchIcon, X, Clock, Trash2, ShieldAlert, Play, Info, Heart, RotateCcw, ChevronDown, ChevronUp } from 'lucide-react';
 import { useMediaStore, MediaItem } from '../stores/useMediaStore';
@@ -5,6 +9,7 @@ import { usePlayerStore } from '../stores/usePlayerStore';
 import { useProfileStore } from '../stores/useProfileStore';
 import { getProfileConfig } from '../config/profileConfig';
 import { parseFileName } from '../utils/mediaUtils';
+import { useLazyArtwork } from '../utils/artworkCache';
 import MediaArtwork from '../components/common/MediaArtwork';
 import FilterChip from '../components/common/FilterChip';
 
@@ -43,36 +48,25 @@ const SearchVideoCard = ({ item, onSelect }: { item: MediaItem; onSelect: (item:
   const toggleFavorite = useMediaStore((state) => state.toggleFavorite);
   const fetchLibrary = useMediaStore((state) => state.fetchLibrary);
 
-  const [localThumbnail, setLocalThumbnail] = useState<string | null>(item.posterPath || null);
-
-  useEffect(() => {
-    let isMounted = true;
-    if (item.posterPath) {
-      setLocalThumbnail(item.posterPath);
-    } else if (item.id && item.filePath && window.api?.getThumbnail) {
-      window.api.getThumbnail(item.id, item.filePath).then((thumbPath) => {
-        if (isMounted && thumbPath) {
-          setLocalThumbnail(thumbPath);
-        }
-      }).catch(() => {});
-    }
-    return () => {
-      isMounted = false;
-    };
-  }, [item.id, item.filePath, item.posterPath]);
+  const { ref: cardRef, state: artState, handleError: handleArtError } = useLazyArtwork<HTMLDivElement>({
+    profileId: item.profileId,
+    id: item.id,
+    filePath: item.filePath,
+    role: 'landscape',
+  });
+  const localThumbnail = artState.src;
 
   const savedCurrentTime = item.watchHistory?.lastPosition || 0;
   const totalDuration = item.watchHistory?.duration || item.duration || 0;
   const progressRatio = totalDuration > 0
     ? Math.min(100, Math.max(0, (savedCurrentTime / totalDuration) * 100))
     : 0;
-  const remainingSeconds = totalDuration > 0 ? totalDuration - savedCurrentTime : 999999;
-  const isCompleted = totalDuration > 0 && (progressRatio >= 95 || remainingSeconds <= 60);
+  const isCompleted = Boolean(item.watchHistory?.completed);
 
   let status = 'Play';
   if (isCompleted) {
     status = 'Completed';
-  } else if (savedCurrentTime > 5) {
+  } else if (savedCurrentTime > 0) {
     status = 'In Progress';
   }
 
@@ -101,13 +95,14 @@ const SearchVideoCard = ({ item, onSelect }: { item: MediaItem; onSelect: (item:
 
   // Parse title and details
   const parsed = parseFileName(item.title || item.fileName);
-  const displayTitle = parsed.title;
+  const displayTitle = getCleanMediaDisplayTitle(item, false);
   const displayYear = parsed.year || item.year;
   const displayResolution = parsed.resolution || item.resolution;
   const displayLanguage = parsed.language;
 
   return (
     <div
+      ref={cardRef}
       onClick={() => onSelect(item)}
       className="flex flex-col bg-app-card border border-app-card-border rounded-2xl overflow-hidden hover:bg-app-card-hover transition-all duration-300 hover:shadow-2xl hover:scale-[1.03] group relative cursor-pointer"
     >
@@ -124,6 +119,7 @@ const SearchVideoCard = ({ item, onSelect }: { item: MediaItem; onSelect: (item:
           className="w-full h-full"
           aspectRatio="fill"
           showBadges={false}
+          onImageError={handleArtError}
         />
 
         {/* Hover Action Overlays */}
@@ -235,13 +231,15 @@ const SearchVideoCard = ({ item, onSelect }: { item: MediaItem; onSelect: (item:
 export default function Search() {
   const activeProfile = useProfileStore((state) => state.activeProfile);
   const profileConfig = useMemo(() => getProfileConfig(activeProfile), [activeProfile]);
+  const {missing}=useAvailability();
   const isStudyProfile = profileConfig.branding.type === 'education';
 
   const { mediaItems, fetchLibrary, setSelectedMediaItem } = useMediaStore();
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(()=>new URLSearchParams(location.hash.split('?')[1]).get('q')||'');
   const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [activeFilters, setActiveFilters] = useState<FilterType[]>([]);
-  const [history, setHistory] = useState<string[]>([]);
+  const [history, setHistory] = useState<{id:string; query:string}[]>([]);
+  const submitted = useRef('');
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   // Dynamic Subject Filters extraction
@@ -304,29 +302,39 @@ export default function Search() {
     return MORE_PILLS;
   }, [isStudyProfile, dynamicSubjectFilters]);
 
-  const [universalResponse, setUniversalResponse] = useState<any>(null);
-
-  // Load search logs and catalog on mount
-  useEffect(() => {
-    fetchLibrary();
-    if (window.api?.getSearchHistory) {
-      window.api.getSearchHistory().then((h) => {
-        if (h && Array.isArray(h)) setHistory(h.map((item) => item.query));
-      });
-    }
-  }, [fetchLibrary]);
+  const [universalResponse, setUniversalResponse] = useState<{
+    didYouMean?: string; query: string; executionTimeMs: number;
+  } | null>(null);
 
   useEffect(() => {
-    let isMounted = true;
-    if (window.api?.universalSearch) {
-      window.api.universalSearch(query).then((res) => {
-        if (isMounted && res) setUniversalResponse(res);
-      });
-    }
+    document.title = 'LocalFlix - Search';
+    return () => { document.title = 'LocalFlix'; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetchLibrary();
+    window.api?.getSearchHistory?.().then(items => {
+      if (active && Array.isArray(items)) setHistory(items.slice(0, 10));
+    }).catch(error => console.warn('Could not read search history', error));
+    return () => { active = false; };
+  }, [fetchLibrary, activeProfile?.id]);
+
+  useEffect(() => {
+    let active = true;
+    submitted.current = '';
+    setUniversalResponse(null);
+    if (!query.trim()) return;
+    const timer = window.setTimeout(() => {
+      window.api?.universalSearch?.(query).then(result => {
+        if (active && result) setUniversalResponse(result);
+      }).catch(error => console.warn('Could not load search suggestions', error));
+    }, 200);
     return () => {
-      isMounted = false;
+      active = false;
+      window.clearTimeout(timer);
     };
-  }, [query]);
+  }, [query, activeProfile?.id]);
 
   // Ctrl + K keyboard listener to focus search input
   useEffect(() => {
@@ -343,28 +351,41 @@ export default function Search() {
     };
   }, []);
 
-  const addToHistory = (term: string) => {
-    if (!term.trim()) return;
+  const addToHistory = async (term: string) => {
     const trimmed = term.trim();
-    const updated = [trimmed, ...history.filter((h) => h !== trimmed)].slice(0, 10);
-    setHistory(updated);
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('search_history', JSON.stringify(updated));
+    if (!trimmed || submitted.current === trimmed) return;
+    submitted.current = trimmed;
+    try {
+      const item = await window.api?.addSearchHistory?.({
+        query: trimmed, count: searchResults.length,
+        latencyMs: universalResponse?.query === trimmed ? universalResponse.executionTimeMs : undefined
+      });
+      if (item) setHistory(previous => [item, ...previous.filter(h => h.id !== item.id)].slice(0, 10));
+      else submitted.current = '';
+    } catch (error) {
+      submitted.current = '';
+      console.warn('Could not save search history', error);
     }
   };
 
-  const removeFromHistory = (term: string) => {
-    const updated = history.filter((h) => h !== term);
-    setHistory(updated);
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('search_history', JSON.stringify(updated));
+  const removeFromHistory = async (id: string) => {
+    try {
+      if (await window.api?.deleteSearchHistoryItem?.(id)) {
+        setHistory(previous => previous.filter(h => h.id !== id));
+      }
+    } catch (error) {
+      console.warn('Could not remove search history item', error);
     }
   };
 
-  const clearHistory = () => {
-    setHistory([]);
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem('search_history');
+  const clearHistory = async () => {
+    try {
+      if (await window.api?.clearSearchHistory?.()) {
+        setHistory([]);
+        localStorage.removeItem('search_history');
+      }
+    } catch (error) {
+      console.warn('Could not clear search history', error);
     }
   };
 
@@ -377,14 +398,19 @@ export default function Search() {
 
   // Instant filter and search matching
   const searchResults = useMemo(() => {
-    let list = [...mediaItems];
+    let list = mediaItems.filter(v=>v.profileId===activeProfile?.id);
 
     // 1. Match Search Queries
     if (query.trim()) {
       const terms = query.toLowerCase().split(/\s+/);
       list = list.filter((item) => {
+        const display = formatDisplayTitle(item.title, {
+          fileName: item.fileName,
+          year: item.year,
+          kind: isStudyProfile ? 'study' : 'entertainment',
+        }).toLowerCase();
         return terms.every((term) => {
-          const matchTitle = item.title.toLowerCase().includes(term);
+          const matchTitle = item.title.toLowerCase().includes(term) || display.includes(term);
           const matchPath = item.filePath.toLowerCase().includes(term);
           const matchFolder = item.folder && item.folder.toLowerCase().includes(term);
           const matchCodec = item.codec && item.codec.toLowerCase().includes(term);
@@ -405,11 +431,11 @@ export default function Search() {
           switch (filter) {
             // Category Folders check
             case 'movies':
-              return item.mediaType === 'MOVIE' || path.includes('movies') || path.includes('movie');
+              return category(item)==='MOVIE';
             case 'tvshows':
-              return item.mediaType === 'TV_SHOW' || path.includes('tvshows') || path.includes('tvshow') || path.includes('tv') || path.includes('series');
+              return category(item)==='TV_SHOW';
             case 'musicvideos':
-              return item.mediaType === 'MUSIC_VIDEO' || path.includes('music') || path.includes('song');
+              return isMusic(item);
             case 'courses':
               return path.includes('courses') || path.includes('course');
             case 'anime':
@@ -431,15 +457,9 @@ export default function Search() {
             case 'completed':
               return item.watchHistory?.completed === true;
             case 'unwatched':
-              return !item.watchHistory || !item.watchHistory.completed;
+              return !item.watchHistory?.lastPosition&&!item.watchHistory?.completed;
             case 'continue':
-              {
-                const pos = item.watchHistory?.lastPosition || 0;
-                const completed = item.watchHistory?.completed || false;
-                const dur = item.duration || item.watchHistory?.duration || 0;
-                const pct = dur > 0 ? (pos / dur) * 100 : 0;
-                return pos > 5 && !completed && pct < 95;
-              }
+              return !!missing&&!missing.has(item.id)&&resumable(item);
             case 'recent':
               {
                 const added = item.createdAt ? new Date(item.createdAt).getTime() : 0;
@@ -464,7 +484,7 @@ export default function Search() {
     }
 
     return list;
-  }, [mediaItems, query, activeFilters]);
+  }, [mediaItems, query, activeFilters, activeProfile?.id, missing, isStudyProfile]);
 
   return (
     <div className="flex-1 bg-app-bg overflow-y-auto h-full text-app-text font-sans p-6 md:p-8 select-none">
@@ -483,7 +503,6 @@ export default function Search() {
             onKeyDown={(e) => {
               if (e.key === 'Enter') addToHistory(query);
             }}
-            onBlur={() => addToHistory(query)}
             className="w-full bg-app-surface border border-app-border rounded-full py-3 pl-11 pr-12 text-xs text-app-text placeholder:text-app-text-muted focus:outline-none focus:border-accent transition-colors shadow-xl"
           />
           <div className="absolute right-4 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none">
@@ -506,7 +525,7 @@ export default function Search() {
           <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl flex items-center gap-2 text-xs">
             <span className="text-emerald-300 font-medium">Did you mean:</span>
             <button
-              onClick={() => setQuery(universalResponse.didYouMean)}
+              onClick={() => setQuery(universalResponse.didYouMean ?? query)}
               className="text-white font-bold underline hover:text-emerald-400"
             >
               {universalResponse.didYouMean}
@@ -581,9 +600,9 @@ export default function Search() {
               </button>
             </div>
             <div className="flex flex-wrap gap-2">
-              {history.map((term, index) => (
+              {history.map(({id, query: term}) => (
                 <div
-                  key={index}
+                  key={id}
                   className="bg-app-card border border-app-card-border rounded-xl px-3 py-1.5 flex items-center gap-2 text-xs text-app-text hover:border-app-border transition-colors"
                 >
                   <button 
@@ -594,7 +613,7 @@ export default function Search() {
                     {term}
                   </button>
                   <button 
-                    onClick={() => removeFromHistory(term)}
+                    onClick={() => removeFromHistory(id)}
                     className="text-app-text-muted hover:text-app-text p-0.5 rounded-full hover:bg-app-surface"
                   >
                     <X className="w-3 h-3" />

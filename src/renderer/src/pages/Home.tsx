@@ -1,13 +1,17 @@
+import { formatByteSize } from '../../../shared/format';
+import { useAvailability } from '../hooks/useAvailability';
+import { getCleanMediaDisplayTitle } from '../utils/upNextResolver';
+import { mostWatched as rank, playable, resumable,categoryCounts } from '../../../shared/catalog';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Play, Info, Search, X, Calendar, Clock, Film, Heart, List, CheckCircle, PlusCircle, Trash2, RotateCcw, Settings, Tv, Music, GraduationCap, Flame, Target } from 'lucide-react';
 import { useMediaStore, MediaItem, Playlist } from '../stores/useMediaStore';
 import { usePlayerStore } from '../stores/usePlayerStore';
 import { useProfileStore } from '../stores/useProfileStore';
-import { getProfileConfig } from '../config/profileConfig';
+import { useProfileConfig } from '../hooks/useProfileConfig';
 import { useLearningStore } from '../stores/useLearningStore';
-import { learningAnalyticsService } from '../services/learningAnalyticsService';
-import { cleanMovieTitle, cleanMediaTitle, getPlaylistContentType, formatDuration } from '../utils/mediaUtils';
+import { useLearningMetrics } from '../hooks/useLearningMetrics';
+import { getPlaylistContentType, formatDuration } from '../utils/mediaUtils';
 import MediaCard from '../components/MediaCard';
 import MediaArtwork from '../components/common/MediaArtwork';
 import ContextMenu, { ContextMenuItem } from '../components/ContextMenu';
@@ -128,7 +132,6 @@ export default function Home() {
   const currentVideo = usePlayerStore((state) => state.currentVideo);
   const currentTime = usePlayerStore((state) => state.currentTime);
   const duration = usePlayerStore((state) => state.duration);
-  const playerMode = usePlayerStore((state) => state.playerMode);
   const setPlayerMode = usePlayerStore((state) => state.setPlayerMode);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -148,49 +151,28 @@ export default function Home() {
   }, [fetchLibrary, fetchPlaylists, fetchActiveProfile]);
 
   // Set default hero featured video
-  const featuredMedia = mediaItems.find((item) => item.id === '1') || mediaItems[0];
-
-  // Organize rows
-  const continueWatching = useMemo(() => mediaItems.filter((item) => {
-    const pos = item.watchHistory?.lastPosition || 0;
-    const dur = item.watchHistory?.duration || item.duration || 0;
-    const pct = dur > 0 ? (pos / dur) * 100 : 0;
-    const rem = dur > 0 ? (dur - pos) : 999999;
-    const completed = dur > 0 && (pct >= 95 || rem <= 60);
-    return pos > 5 && !completed;
-  }), [mediaItems]);
-
-  const recentlyAdded = useMemo(() => [...mediaItems].sort((a, b) => {
+  const {missing}=useAvailability();
+  const pool=useMemo(()=>missing&&activeProfile?playable(mediaItems,activeProfile.id,missing,activeProfile.kind??'entertainment'):[],[mediaItems,activeProfile,missing]);
+  const featuredMedia=pool[0];
+  const continueWatching=useMemo(()=>pool.filter(resumable),[pool]);
+  const recentlyAdded = useMemo(() => [...pool].sort((a, b) => {
     const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
     const dateB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
     return dateB - dateA;
-  }), [mediaItems]);
+  }), [pool]);
 
   const favorites = useMemo(() => mediaItems.filter((item) => Boolean(item.favorites)), [mediaItems]);
 
-  const mostWatched = useMemo(() => [...mediaItems].filter(
-    (item) => (item.watchHistory?.playCount && item.watchHistory.playCount > 0) || item.watchHistory?.completed
-  ).sort((a, b) => (b.watchHistory?.playCount || 0) - (a.watchHistory?.playCount || 0)), [mediaItems]);
-
-  const recentlyPlayed = useMemo(() => mediaItems.filter(
+  const mostWatched=useMemo(()=>missing&&activeProfile?rank(mediaItems,activeProfile.id,missing,activeProfile.kind??'entertainment'):[],[mediaItems,activeProfile,missing]);
+  const recentlyPlayed = useMemo(() => pool.filter(
     (item) => Boolean(item.watchHistory?.lastWatched)
   ).sort((a, b) => {
     const timeA = a.watchHistory?.lastWatched ? new Date(a.watchHistory.lastWatched).getTime() : 0;
     const timeB = b.watchHistory?.lastWatched ? new Date(b.watchHistory.lastWatched).getTime() : 0;
     return timeB - timeA;
-  }), [mediaItems]);
+  }), [pool]);
 
-  const [configVersion, setConfigVersion] = useState(0);
-
-  useEffect(() => {
-    const handleConfigUpdate = () => setConfigVersion((v) => v + 1);
-    window.addEventListener('profile-config-updated', handleConfigUpdate);
-    return () => window.removeEventListener('profile-config-updated', handleConfigUpdate);
-  }, []);
-
-  const profileConfig = useMemo(() => {
-    return getProfileConfig(activeProfile);
-  }, [activeProfile, configVersion]);
+  const profileConfig = useProfileConfig(activeProfile);
 
   // Construct active rows array
   const rows = useMemo<RowData[]>(() => {
@@ -217,9 +199,8 @@ export default function Home() {
   }, [continueWatching, recentlyAdded, favorites, mostWatched, playlists, recentlyPlayed, profileConfig]);
 
   // Stats Memo Calculations
-  const moviesCount = useMemo(() => mediaItems.filter(item => item.mediaType === 'MOVIE' || (!item.mediaType && item.type === 'MOVIE')).length, [mediaItems]);
-  const tvShowsCount = useMemo(() => mediaItems.filter(item => item.mediaType === 'TV_SHOW' || (!item.mediaType && item.type === 'EPISODE')).length, [mediaItems]);
-  const musicVideosCount = useMemo(() => mediaItems.filter(item => item.mediaType === 'MUSIC_VIDEO').length, [mediaItems]);
+  const counts=useMemo(()=>categoryCounts(mediaItems,activeProfile?.kind??'entertainment'),[mediaItems,activeProfile?.kind]);
+  const moviesCount=counts.MOVIE, tvShowsCount=counts.TV_SHOW, musicVideosCount=counts.MUSIC_VIDEO+counts.MUSIC;
   const favoritesCount = useMemo(() => mediaItems.filter(item => Boolean(item.favorites)).length, [mediaItems]);
   const playlistsCount = playlists.length;
   const watchTimeStr = useMemo(() => {
@@ -233,15 +214,10 @@ export default function Home() {
     return `${Math.round(totalSeconds / 60)}m`;
   }, [mediaItems]);
 
-  const [analyticsVersion, setAnalyticsVersion] = useState(0);
-  useEffect(() => {
-    return learningAnalyticsService.subscribe(() => {
-      setAnalyticsVersion((v) => v + 1);
-    });
-  }, []);
+  const metrics = useLearningMetrics();
 
   const learningPrefs = useLearningStore();
-  const dashboardSummary = useMemo(() => learningAnalyticsService.getDashboardSummary(learningPrefs), [learningPrefs, analyticsVersion]);
+  const dashboardSummary = useMemo(() => metrics.dashboard(learningPrefs), [learningPrefs, metrics]);
   const streakInfo = dashboardSummary.streak;
   const goalProgress = dashboardSummary.dailyGoal;
 
@@ -256,10 +232,21 @@ export default function Home() {
   // Keyboard navigation logic
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore if user is typing in search input or modal is open
-      if (document.activeElement?.tagName === 'INPUT' || selectedMediaItem) return;
+      // Ignore if user is typing, focused on an interactive control/sidebar/menu/dialog, or modal is open
+      const activeEl = document.activeElement as HTMLElement | null;
+      const targetEl = e.target as HTMLElement | null;
+      const interactiveSelector =
+        'input, textarea, select, button, a, [contenteditable="true"], [role="button"], [role="menuitem"], [role="option"], [role="dialog"], [role="menu"], #app-sidebar-nav';
+      if (
+        selectedMediaItem ||
+        activeEl?.closest?.(interactiveSelector) ||
+        targetEl?.closest?.(interactiveSelector)
+      ) {
+        return;
+      }
 
       if (!focusPosition) {
+        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
         // Initialize focus on first card
         if (rows.length > 0 && rows[0].items.length > 0) {
           setFocusPosition({ row: 0, col: 0 });
@@ -374,21 +361,14 @@ export default function Home() {
 
       // 3. Mark as Watched option
       const pos = video.watchHistory?.lastPosition || 0;
-      const dur = video.watchHistory?.duration || video.duration || 0;
-      const pct = dur > 0 ? (pos / dur) * 100 : 0;
-      const rem = dur > 0 ? (dur - pos) : 999999;
-      const isWatched = dur > 0 && (pct >= 95 || rem <= 60);
+      const isWatched = video.watchHistory?.completed;
 
       menuActions.push({
         label: isWatched ? 'Mark as Unwatched' : 'Mark as Watched',
         icon: <CheckCircle className="w-3.5 h-3.5" />,
         onClick: async () => {
-          if (window.api?.saveProgress) {
-            await window.api.saveProgress(
-              video.id,
-              isWatched ? 0 : video.duration || 120,
-              video.duration || 120
-            );
+          if (window.api?.markLecture) {
+            await window.api.markLecture(video.id,isWatched?'incomplete':'complete');
             fetchLibrary();
           }
         }
@@ -433,7 +413,7 @@ export default function Home() {
   const heroItem = lastWatchedItem || featuredMedia;
 
   const isStudy = profileConfig.branding.type === 'education';
-  const heroTitle = heroItem ? cleanMediaTitle(heroItem.title, isStudy) : '';
+  const heroTitle = heroItem ? getCleanMediaDisplayTitle(heroItem, isStudy) : '';
   const heroSavedTime = heroItem?.watchHistory?.lastPosition || 0;
   const heroDuration = heroItem?.watchHistory?.duration || heroItem?.duration || 0;
   const heroProgress = heroDuration > 0 ? (heroSavedTime / heroDuration) * 100 : 0;
@@ -513,7 +493,7 @@ export default function Home() {
           <div className="flex items-center gap-4 min-w-0">
             <div className="w-14 h-14 rounded-2xl overflow-hidden shrink-0 relative border border-white/10 bg-zinc-900 shadow-md">
               <MediaArtwork
-                src={currentVideo.posterPath || (currentVideo as any).thumbnail}
+                src={currentVideo.posterPath || currentVideo.thumbnail}
                 title={currentVideo.title || currentVideo.fileName}
                 type={currentVideo.type}
                 className="w-full h-full object-cover"
@@ -532,10 +512,10 @@ export default function Home() {
                 </span>
               </div>
               <h3 className="text-sm md:text-base font-black text-white truncate font-outfit mt-0.5">
-                {currentVideo.title || currentVideo.fileName}
+                {getCleanMediaDisplayTitle(currentVideo, isStudy)}
               </h3>
               <p className="text-xs font-semibold text-zinc-400 truncate">
-                {(currentVideo as any).artist || currentVideo.album || 'Playing in background'}
+                {currentVideo.artist || currentVideo.album || 'Playing in background'}
               </p>
             </div>
           </div>
@@ -722,8 +702,12 @@ export default function Home() {
                   <div className="pt-2">
                     {streakInfo.currentStreak > 0 ? (
                       <>
-                        <p className="text-xl font-black text-white font-outfit">🔥 {streakInfo.currentStreak} Days</p>
-                        <p className="text-[10px] font-semibold text-amber-400">Best: {streakInfo.bestStreak} Days</p>
+                        <p className="text-xl font-black text-white font-outfit">
+                          🔥 {streakInfo.currentStreak} {streakInfo.currentStreak === 1 ? 'Day' : 'Days'}
+                        </p>
+                        <p className="text-[10px] font-semibold text-amber-400">
+                          Best: {streakInfo.bestStreak} {streakInfo.bestStreak === 1 ? 'Day' : 'Days'}
+                        </p>
                       </>
                     ) : (
                       <>
@@ -740,7 +724,7 @@ export default function Home() {
                   className="bg-app-card border border-app-card-border hover:border-emerald-500/40 p-4 rounded-2xl flex flex-col justify-between transition-all cursor-pointer shadow-lg group hover:scale-[1.02]"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-extrabold text-app-text-muted uppercase tracking-wider">Today's Goal</span>
+                    <span className="text-[10px] font-extrabold text-app-text-muted uppercase tracking-wider">Today&apos;s Goal</span>
                     <div className="p-1.5 bg-emerald-500/10 text-emerald-400 rounded-lg">
                       <Target className="w-4 h-4" />
                     </div>
@@ -872,15 +856,13 @@ export default function Home() {
                       if (isStudyProfile) {
                         const totalLessons = playlistItem.videos?.length || 0;
                         let completedLessons = 0;
-                        let totalDuration = 0;
                         let remainingTime = 0;
 
                         (playlistItem.videos || []).forEach((pv) => {
-                          const v = pv.video as any;
+                          const v = pv.video;
                           const history = Array.isArray(v?.watchHistory) ? v.watchHistory[0] : v?.watchHistory;
                           const dur = v?.duration || history?.duration || 0;
                           const pos = history?.lastPosition || 0;
-                          totalDuration += dur;
                           if (history?.completed) {
                             completedLessons++;
                           } else {
@@ -990,7 +972,11 @@ export default function Home() {
 
       {/* Detail Overlay Modal */}
       {selectedMediaItem && (
-        <DetailModal item={selectedMediaItem} onClose={() => setSelectedMediaItem(null)} />
+        <DetailModal
+          item={selectedMediaItem}
+          isStudy={isStudy}
+          onClose={() => setSelectedMediaItem(null)}
+        />
       )}
 
       {/* Right Click Context Menu */}
@@ -1007,9 +993,17 @@ export default function Home() {
 }
 
 // Sub-component for Media detail modal
-function DetailModal({ item, onClose }: { item: MediaItem; onClose: () => void }) {
+function DetailModal({
+  item,
+  isStudy,
+  onClose,
+}: {
+  item: MediaItem;
+  isStudy: boolean;
+  onClose: () => void;
+}) {
   const playVideo = usePlayerStore((state) => state.playVideo);
-  const displayTitle = cleanMovieTitle(item.title);
+  const displayTitle = getCleanMediaDisplayTitle(item, isStudy);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
@@ -1093,7 +1087,7 @@ function DetailModal({ item, onClose }: { item: MediaItem; onClose: () => void }
                 {item.fileName}
               </span>
               <span className="text-zinc-500 font-mono text-[10px]">
-                Size: {(item.fileSize / (1024 * 1024 * 1024)).toFixed(2)} GB
+                Size: {formatByteSize(item.fileSize)}
               </span>
             </div>
           </div>

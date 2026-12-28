@@ -35,8 +35,7 @@ export default function Profiles() {
       <div className="flex flex-wrap justify-center gap-6 md:gap-8 max-w-4xl px-4">
         {profiles.map((p) => {
           const isActive = activeProfile?.id === p.id;
-          const nameLower = p.name.toLowerCase();
-          const isStudy = nameLower.includes('study') || nameLower.includes('learn') || nameLower.includes('course') || nameLower.includes('education');
+          const isStudy = p.kind==='study';
           const workspaceTag = isStudy ? 'Education Workspace' : 'Entertainment Hub';
 
           return (
