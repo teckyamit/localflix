@@ -1,75 +1,71 @@
 # Contributing to LocalFlix
 
-Thank you for your interest in contributing to **LocalFlix**! We welcome contributions, bug reports, feature requests, and pull requests.
+Thank you for your interest in contributing to LocalFlix.
 
----
+## Development Environment
 
-## 1. Code of Conduct & Development Principles
+- Windows 10 or Windows 11 (x64)
+- Node.js `>= 22.14.0`
+- npm (bundled with Node.js)
+- Git
 
-To maintain high code quality and architectural integrity, please adhere to these core rules:
+## Setup
 
-1. **Single Source of Truth (DRY)**: Reusable components (e.g. `MediaCard.tsx`, `ProgressBar.tsx`) must be updated globally rather than duplicated across pages.
-2. **Worker Thread Concurrency**: Never execute heavy synchronous file operations (`ffprobe`, `sharp`) on the main electron process. Offload to `worker_threads` or async pipelines.
-3. **Event Loop Health**: Ensure the main process event loop latency stays under 15ms by yielding execution via `setImmediate()`.
-4. **Offline-First Security**: Never add telemetry, tracking pixels, or remote analytics that expose local media filepaths or personal user data.
-
----
-
-## 2. Getting Started Locally
-
-### Prerequisites
-- **Node.js**: v20+ or v22+ (LTS recommended)
-- **npm**: v10+
-- **Git**
-
-### Setup Instructions
-```bash
-# Clone the repository
-git clone https://github.com/your-username/localflix.git
-cd localflix
-
-# Install dependencies
-npm install
-
-# Generate Prisma ORM client
+```powershell
+git clone https://github.com/teckyamit/LocalFlix.git
+cd LocalFlix
+npm ci
 npm run prisma:generate
-
-# Start the Vite + Electron development environment
 npm run dev
 ```
 
----
+Development builds store isolated data under `%APPDATA%\LocalFlix-Development\` and never touch `%APPDATA%\LocalFlix\`.
 
-## 3. Development Scripts
+## Branching & Commit Style
 
-| Command | Purpose |
-| :--- | :--- |
-| `npm run dev` | Starts Vite dev server and launches Electron desktop window |
-| `npm run test` | Runs the full Vitest unit & integration test suite |
-| `npm run build:fast` | Typechecks via `tsc`, generates Prisma client, and builds Vite bundles |
-| `npm run build` | Builds production Electron binaries (NSIS installer & Portable executable) |
-| `npm run prisma:migrate` | Runs Prisma SQLite database migrations |
+- Branch from `main` using descriptive names (`feat/<topic>`, `fix/<topic>`, `docs/<topic>`).
+- Use Conventional Commit messages:
+  - `feat(scope): add behavior`
+  - `fix(scope): resolve defect`
+  - `perf(scope): measurable performance improvement`
+  - `docs: update documentation`
+  - `test: expand automated coverage`
+  - `chore: maintenance and tooling`
 
----
+## Engineering Guidelines
 
-## 4. Submitting Pull Requests
+1. **Single Source of Truth**: Update shared components (`MediaCard`, `Sidebar`, `QuickPlaylistsPanel`), stores (`useMediaStore`, `usePlayerStore`, `useSidebarStore`), and helpers (`src/shared/`) instead of duplicating logic across pages.
+2. **Offline-First & Privacy**: Do not add external analytics, telemetry, remote font CDNs, or outbound network requirements.
+3. **Profile Isolation**: All queries, mutations, watchers, search results, and IPC handlers must respect active profile ownership.
+4. **Main-Process Responsiveness**: Keep `ffprobe`, `ffmpeg`, `sharp`, and large filesystem traversals asynchronous with bounded concurrency.
+5. **TypeScript & Lint Discipline**: Keep `npm run typecheck` at zero errors and `npm run lint` (`--max-warnings 0`) at zero warnings.
 
-1. **Fork & Branch**: Create a feature branch from `main` (e.g. `feat/subtitle-support` or `fix/scanner-pause`).
-2. **Type Safety & Tests**: Ensure all tests pass (`npm run test`) and typechecks succeed (`npm run build:fast`).
-3. **Commit Messages**: Follow conventional commits:
-   - `feat(scope): add new feature`
-   - `fix(scope): resolve bug`
-   - `perf(scope): performance optimization`
-   - `docs(scope): documentation update`
-4. **Pull Request**: Submit a clear PR describing the change, motivation, and manual verification steps.
+## Testing & Verification Before Opening a PR
 
----
+```powershell
+npm run typecheck
+npm run lint
+npm test
+npm run build:fast
+```
 
-## 5. Technical Documentation Knowledge Base
+For packaging or player changes, also verify Windows packaging and relevant isolated QA scripts:
 
-For in-depth architecture and design documents, check out the [`docs/`](./docs/README.md) directory:
-- [Architecture & Concurrency](./docs/ARCHITECTURE.md)
-- [Worker Threads Architecture](./docs/WORKERS.md)
-- [Database Schema & ORM](./docs/DATABASE.md)
-- [Scanner Pipeline](./docs/SCANNER.md)
-- [Performance & Diagnostics Guide](./docs/PERFORMANCE.md)
+```powershell
+npm run build:win
+npm run release:verify
+```
+
+## Database & Personal Data Safety
+
+- Never commit `.db`, `.sqlite`, `.db-wal`, `.db-shm`, backups, thumbnails, logs, media files, installers, credentials, or personal screenshots.
+- Use disposable temporary directories and synthetic media fixtures for testing.
+- Any Prisma schema change must include safe runtime migration logic in `prisma/runtime.sql` and preserve existing user records with verified backups.
+
+## Pull Request Checklist
+
+- Clear description of the problem, solution, and affected areas.
+- Automated tests added or updated for behavioral changes.
+- TypeScript, ESLint, Vitest, and `build:fast` passing.
+- Documentation updated when user-facing behavior changes.
+- No unrelated changes, personal paths, or generated build outputs included.

@@ -2,35 +2,33 @@
 
 ## Supported Versions
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 1.0.x   | :white_check_mark: |
-| < 1.0   | :x:                |
+| Version | Status |
+| --- | --- |
+| `1.2.0-RC1` | Active release candidate (source synchronized on GitHub) |
+| `1.1.x` | Superseded by `1.2.0-RC1` |
+| `< 1.1` | Unsupported |
 
 ## Reporting a Vulnerability
 
-We take security seriously. If you discover a security vulnerability within LocalFlix, please report it responsibly.
+If you discover a security or privacy vulnerability in LocalFlix:
 
-### How to Report
+1. **Do not disclose details publicly** in public GitHub issues, pull requests, or discussions.
+2. Report responsibly through the repository maintainer via GitHub's security advisory flow if enabled on the repository, or open a minimal contact issue requesting a private channel without sharing exploit details, credentials, or personal data.
+3. Include where possible:
+   - Vulnerability class (e.g., IPC ownership bypass, path traversal, CSP issue, dependency flaw).
+   - Minimal reproduction steps using synthetic files only.
+   - Expected vs. actual behavior and potential impact.
 
-1. **Do not disclose vulnerabilities publicly** via GitHub issues, discussions, or social media.
-2. Please create a private security advisory through the GitHub repository's **Security** tab -> **Advisories** -> **Report a vulnerability**, or email the maintainer directly.
-3. Provide detailed information including:
-   - Type of issue (e.g. IPC injection, path traversal, RCE, arbitrary file read)
-   - Step-by-step instructions or reproduction script
-   - Expected impact and affected platforms (Windows, macOS, Linux)
-   - Potential remediation or patch if known
+## Security Architecture & Privacy Invariants
 
-### Response Timeline
+- **Offline-First**: Zero telemetry, analytics, remote font loads, or cloud uploads.
+- **Renderer Hardening**: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, strict offline Content-Security-Policy, external navigation denied, and explicit `contextBridge` API surface.
+- **IPC Ownership**: Sensitive IPC channels validate caller window/frame origin and active profile ownership before reading or mutating records.
+- **Loopback Media Server**: Bound strictly to `127.0.0.1` with a per-launch random UUID route prefix, origin checking, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and active-profile database lookups.
+- **Child-Process Safety**: FFmpeg and FFprobe are invoked using argument arrays without shell string interpolation.
 
-- **Initial Response**: Within 48 hours acknowledging receipt of report.
-- **Assessment & Triage**: Within 5 business days.
-- **Fix & Disclosure**: Coordinated release and public advisory once a patch is published.
+## Dependency Security
 
-## Local Data & Privacy Security Principles
-
-LocalFlix is an offline-first desktop application designed with the following security invariants:
-- **Zero External Telemetry**: No user video filenames, personal directories, or watch history are transmitted over the internet.
-- **IPC Sandboxing**: Renderer process uses Electron `contextBridge` with explicitly exposed IPC methods. Direct `ipcRenderer` or Node.js primitives are not accessible to renderer scripts.
-- **Event Loop & Concurrency Isolation**: Heavy metadata probing (`ffprobe`) and thumbnail rendering (`sharp`) execute in isolated Node.js `worker_threads` to prevent denial-of-service or UI thread hangs.
-- **Path Sanitization**: Scanner pipelines normalize and sanitize paths before database persistence.
+- Run `npm audit` and `npm audit --omit=dev` periodically to review advisories.
+- Do not run `npm audit fix --force` blindly; validate compatible upgrades against Prisma, Electron, Sharp, and Vitest regression suites.
+- Packaged Windows builds exclude development dependencies and the `prisma` CLI from `app.asar`.

@@ -1,21 +1,12 @@
-# Tracked Known Issues & Workaround Matrix
+# LocalFlix {{VERSION}} Known Issues and Limitations
 
-This document tracks known issues, severity levels, resolution statuses, and workarounds in **LocalFlix**.
-
----
-
-## Active Issues Matrix
-
-| ID | Issue Description | Severity | Status | Module | Workaround |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **ISSUE-01** | High latency when scanning un-cached SMB network drives | **Low** | Workaround | `Scanner` | Enable OS SMB caching or copy media library to local SSD for fastest indexing. |
-| **ISSUE-02** | 10-bit HEVC playback stutter on legacy GPUs | **Low** | Resolved | `Player` | Ensure GPU Hardware Acceleration is enabled in OS display settings. |
-
----
-
-## Reporting New Issues
-
-When reporting new issues, provide:
-1. OS Version (Windows 10/11, macOS, Linux).
-2. Diagnostic Log snapshot from `<Ctrl+Shift+D>` Dev Diagnostic Panel.
-3. Steps to reproduce.
+- **Unsigned Windows binaries (`NotSigned`)**: This release candidate is not Authenticode-signed. Windows Defender SmartScreen may display an "Unknown publisher" warning on first launch. Verify checksums in `SHA256SUMS.txt` before running.
+- **Installer/uninstall lifecycle on main OS**: Automated testing intentionally avoided installing or uninstalling over the personal Windows environment. Run full install/upgrade/uninstall testing inside an isolated Windows Sandbox or VM before production rollout if desired.
+- **Physical Windows monitor scaling (`125%`–`200%`) & multi-monitor moves**: Responsive layout and off-screen window clamping were verified via unit tests and Chromium-emulated viewports (`900×680`–`1920×1080`), not on physical multi-monitor hardware or OS-level DPI scaling toggles.
+- **Extended 30–60 minute endurance soak**: Automated regression runs exercised sustained playback, navigation, switching, scanning, and restart persistence over minutes rather than a continuous 30–60 minute soak test.
+- **Development/build-time `npm audit` findings**: `npm audit --omit=dev` flags 4 high transitive advisories under `prisma` CLI (`@prisma/config` → `deepmerge-ts` / `effect`), and `npm audit` flags build/test-time tools (`electron-builder`, `vite`, `vitest`, `tar`, `tinypool`, etc.). `package.json` excludes `prisma/` CLI and devDependencies from `app.asar`, so none of those packages ship in the packaged Windows runtime.
+- **Portable edition shares `%APPDATA%\LocalFlix`**: Launching `LocalFlix-Portable-{{VERSION}}-x64.exe` without `--user-data-dir` shares the same Windows user profile database as an installed copy. Always use `Preview-LocalFlix-{{VERSION}}-RC1.bat` for isolated testing.
+- **Network / SMB drives**: Scanning high-latency SMB/NAS folders may take longer than local SSD storage. Disconnected drives never delete catalog records; unavailable items remain skipped until accessible again.
+- **Renamed files outside LocalFlix**: If an external rename causes the scanner to assign a new file ID, Study playlist custom order or manual exclusions may need relinking.
+- **No external subtitle translation or cloud casting**: LocalFlix is intentionally 100% offline-first; DLNA/Chromecast casting and AI subtitle translation listed in historical roadmap notes are not implemented.
+- **Unfinished future settings cards**: Some optional future-oriented Settings sections (e.g., auto-update checking) remain offline placeholders because no external update server exists.

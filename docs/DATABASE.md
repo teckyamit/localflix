@@ -1,114 +1,33 @@
-# Database Architecture & Schema Guide
+# Database & Storage
 
-This document details the SQLite database architecture, Prisma ORM schemas, indexed queries, transaction batching, and integrity strategies used in **LocalFlix**.
+LocalFlix persists its catalog in a local SQLite database accessed through **Prisma ORM** (`prisma/schema.prisma`, `prisma/runtime.sql`) in **WAL mode**.
 
----
+## Storage Locations
 
-## 1. Database Engine & Location
+| Mode | Directory | Database File |
+| --- | --- | --- |
+| Packaged Windows app (installed & portable) | `%APPDATA%\LocalFlix\` | `database.db` |
+| Development (`npm run dev`) | `%APPDATA%\LocalFlix-Development\` | `development.db` |
+| Isolated preview / QA | `--user-data-dir=<temp path>` | `<temp path>\database.db` |
 
-- **Engine**: SQLite 3 (via `@prisma/client` & `prisma` 6.1.0)
-- **Database File**: `localflix.db` located in user data directory (`app.getPath('userData')`).
-- **ORM Schema File**: [prisma/schema.prisma](../prisma/schema.prisma)
+## Core Tables (Schema Version `2`)
 
----
+- **`Profile`**: Independent workspaces (`study` or `entertainment`).
+- **`Folder`**: Registered scan roots with saved file counts, sizes, last scan timestamps, watcher flags, and status.
+- **`Video`**: Indexed local media records scoped by `profileId` and `folderId`, including classification (`mediaType`, `isManualType`), duration, resolution, codec, and cached thumbnail path.
+- **`Playlist` & `PlaylistVideo`**: Ordered playlists owned by a profile.
+- **`StudySource` & `StudyOverride`**: Links a registered Study folder to its optional automatic playlist (`pending`, `autoSync`, `manualOrder`) and tracks per-lesson manual inclusions/exclusions.
+- **`Favorite`, `WatchHistory`, `Tag`, `VideoTag`, `SearchHistory`, `Settings`**: Profile-scoped user state and global app settings.
 
-## 2. Core Data Models
+## Safe Initialization & Migrations (`src/main/storage.ts`)
 
-```prisma
-model Profile {
-  id        String   @id @default(uuid())
-  name      String
-  avatar    String?
-  mode      String   @default("ADULT") // ADULT, KIDS, EDUCATION
-  theme     String   @default("DARK")
-  isDefault Boolean  @default(false)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+1. `PRAGMA busy_timeout=5000`, `PRAGMA foreign_keys=ON`, and `PRAGMA trusted_schema=OFF` are enforced on startup.
+2. If `PRAGMA user_version` is newer than the app supports (`> 2`), startup aborts cleanly rather than downgrading.
+3. Before migrating an existing database, `backupBeforeChange()` writes a verified snapshot via `VACUUM INTO` inside `backups/`.
+4. Schema upgrades run inside `BEGIN IMMEDIATE` / `COMMIT` with rollback on failure, followed by `PRAGMA integrity_check` and `PRAGMA foreign_key_check`.
+5. Corrupted or non-SQLite database files fail safely without overwriting the original file.
 
-  folders      Folder[]
-  videos       Video[]
-  playlists    Playlist[]
-  watchHistory WatchHistory[]
+## Safe Restore
 
-  @@map("profiles")
-}
-
-model Folder {
-  id         String   @id @default(uuid())
-  profileId  String
-  path       String
-  videoCount Int      @default(0)
-  totalSize  BigInt   @default(0)
-  lastScanned DateTime?
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
-
-  profile Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  videos  Video[]
-
-  @@unique([profileId, path])
-  @@map("folders")
-}
-
-model Video {
-  id          String   @id @default(uuid())
-  profileId   String
-  folderId    String
-  filePath    String
-  fileName    String
-  fileSize    BigInt
-  title       String
-  mediaType   String   @default("OTHER_VIDEO")
-  type        String   @default("MOVIE")
-  artist      String?
-  album       String?
-  genre       String?
-  year        Int?
-  description String?
-  duration    Float    @default(0)
-  width       Int      @default(0)
-  height      Int      @default(0)
-  codec       String?
-  resolution  String?
-  posterPath  String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  profile      Profile        @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  folder       Folder         @relation(fields: [folderId], references: [id], onDelete: Cascade)
-  watchHistory WatchHistory?
-  playlists    PlaylistItem[]
-  tags         VideoTag[]
-
-  @@unique([profileId, filePath])
-  @@index([profileId, mediaType])
-  @@index([profileId, type])
-  @@map("videos")
-}
-```
-
----
-
-## 3. Performance & Optimization Strategies
-
-### A. Batch Writes Queue (`DatabaseQueue`)
-- Instead of executing single `upsert` calls for every file, `DatabaseQueue` aggregates up to **50 items** or waits **200ms**, executing batch insertions within an atomic transaction:
-```ts
-await prisma.$transaction(
-  items.map((item) =>
-    prisma.video.upsert({
-      where: { profileId_filePath: { profileId: item.profileId, filePath: item.filePath } },
-      create: item,
-      update: item,
-    })
-  )
-);
-```
-
-### B. Compound Indexing
-- `@@unique([profileId, filePath])`: Guarantees fast O(1) lookups during scanning.
-- `@@index([profileId, mediaType])` & `@@index([profileId, type])`: Accelerates filtered catalog queries on Movies, TV Shows, Music, and Tags pages.
-
-### C. Safe Atomic Deletions (`SafeRemovalService`)
-- Deleting a folder target executes an atomic `prisma.$transaction([])` deleting related records in strict foreign key order (`VideoTag` -> `PlaylistItem` -> `WatchHistory` -> `Video` -> `Folder`).
-- Guarantees zero orphan records or database corruption if the app is interrupted.
+- `restoreStorage()` snapshots the selected backup to a temporary stage file, validates mandatory tables (`Video`, `Settings`), upgrades if needed, creates an automatic pre-restore backup of the current database, and copies only known application tables inside a single transaction.
+- Failed staging validation removes only the failed temporary stage copy and leaves your original database and backups untouched.

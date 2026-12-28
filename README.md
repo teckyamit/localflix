@@ -1,281 +1,234 @@
-# LocalFlix
+<p align="center">
+  <img src="assets/logos/logo.png" alt="LocalFlix Logo" width="88" />
+</p>
 
-[![Version](https://img.shields.io/badge/version-1.0.0-rose.svg)](./src/shared/version.ts)
-[![Electron](https://img.shields.io/badge/Electron-34.0.0-blue.svg)](https://www.electronjs.org/)
-[![React](https://img.shields.io/badge/React-18.3.1-61dafb.svg)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-blue.svg)](https://www.typescriptlang.org/)
-[![Prisma](https://img.shields.io/badge/Prisma-6.1.0-2D3748.svg)](https://www.prisma.io/)
-[![TailwindCSS](https://img.shields.io/badge/TailwindCSS-3.4.16-38bdf8.svg)](https://tailwindcss.com/)
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
+<h1 align="center">LocalFlix</h1>
 
-**LocalFlix** is a high-performance, offline-first desktop media center and video streaming application built with **Electron**, **React**, **TypeScript**, and **Prisma SQLite**. It catalogs, indexes, organizes, and plays local video collections with zero window freezes and fluid 60 FPS UI performance.
+<p align="center">
+  An offline-first desktop media library for entertainment and structured learning.
+</p>
 
----
+<p align="center">
+  <img src="https://img.shields.io/badge/version-1.2.0--RC1-e50914" alt="Version 1.2.0-RC1" />
+  <img src="https://img.shields.io/badge/Electron-45.8.2-47848F" alt="Electron 45.8.2" />
+  <img src="https://img.shields.io/badge/React-18.3.1-61DAFB" alt="React 18.3.1" />
+  <img src="https://img.shields.io/badge/TypeScript-5.7.2-3178C6" alt="TypeScript 5.7.2" />
+  <img src="https://img.shields.io/badge/SQLite-Prisma%206-2D3748" alt="SQLite Prisma 6" />
+  <img src="https://img.shields.io/badge/platform-Windows%20x64-0078D6" alt="Windows x64" />
+  <img src="https://img.shields.io/badge/tests-252%20passing-10B981" alt="252 passing tests" />
+  <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License" />
+</p>
+
+> **Status:** `1.2.0-RC1` is a **release candidate** for isolated personal acceptance testing on Windows x64. Installers are currently unsigned and no public GitHub Release has been published yet.
 
 ## Overview
 
-LocalFlix brings the sleek, modern experience of cloud streaming platforms to your **offline, locally stored media**. 
+**LocalFlix** organizes, catalogs, and plays locally stored video and audio collections directly from disk without requiring cloud accounts, remote streaming servers, or an internet connection.
 
-### Why LocalFlix?
-- **The Problem**: Traditional desktop video players lack modern library management, automated classification, and seamless resume states. Meanwhile, remote media servers often require complex setups, network configurations, or cloud accounts.
-- **The Solution**: LocalFlix provides a zero-configuration, standalone desktop application that runs directly on your computer. It scans local storage, automatically categorizes movies, TV series, music videos, and study courses, extracts poster thumbnails, and tracks your watch history—all completely offline.
+Every user library is separated into two independent profiles:
 
----
+- **Entertainment** — Movies, TV series with automatic season and episode grouping, music, playlists, favorites, watch history, and Continue Watching.
+- **Study** — Course folders, automatically synchronized lecture playlists, natural numeric ordering, Learning Paths, Learning Hub, bookmarks, notes, and study progress.
+
+All metadata, watch history, playlists, thumbnails, and preferences are stored locally in `%APPDATA%\LocalFlix`. Original media files are never modified, moved, renamed, or deleted.
 
 ## Key Features
 
-- **Multi-Threaded Background Indexing**: Offloads folder traversal, `ffprobe` metadata extraction, and `sharp` thumbnail rendering to dedicated Node.js `worker_threads`, keeping the main process and React UI responsive under heavy workloads.
-- **Node.js Event Loop Protection**: Samples event loop delay every 500ms using `setImmediate()` to ensure the UI stays smooth and OS "Not Responding" freezes never occur.
-- **Local HTTP 206 Streaming Engine**: Built-in Express streaming server supporting HTTP partial content range headers (`206 Partial Content`), enabling instant video seeking and minimal memory footprint.
-- **Automated Media Classifier**: Intelligent multi-stage filename and directory parser that detects Movies, TV Show episodes (Season/Episode syntax), Music Videos, and Study/Tutorial collections.
-- **Multi-Profile Experience**: Separate user profiles (e.g. Entertainment, Study, Custom) with isolated watch progress, playlists, tags, and library paths.
-- **Resume & Progress Tracking**: Automatically saves exact playback timestamps and completion status with an interactive Resume Playback dialog.
-- **Playlists & Tagging**: Create custom playlists, mark favorites, organize videos with color-coded tags, and filter by resolution, genre, or duration.
-- **Theming & Design Tokens**: Full support for Dark (Default), Light, OLED Black, and Midnight Blue themes with custom accent colors.
-- **Interactive Task Manager**: Floating Steam/Plex-style task widget with live indexing throughput (items/min), progress percentages, and scan controls.
-- **In-App Living Documentation**: Integrated Feature Center (`/features`) displaying release history, architecture specs, performance telemetry, and developer roadmap.
-- **Developer Diagnostic Overlay**: Toggle real-time diagnostic telemetry (Renderer FPS, Event Loop Delay, Worker Pool Allocation, IPC message rate) anytime with <kbd>Ctrl+Shift+D</kbd>.
+### Entertainment
+- Movies, TV Shows, and Music sections with category isolation (songs stay out of movie and TV shelves).
+- Automatic virtual **TV Series**, **Season**, and **Episode** grouping with toggleable **Series** and **Episodes** views.
+- Chronological numeric episode ordering across multi-season libraries, multi-episode packs, and spinoffs.
+- Same-series **Up Next** panel with automatic season transitions and accurate resume progress.
+- Continue Watching, Favorites, Tags, Statistics, and custom playlists.
 
----
+### Study
+- **Course Library** with per-folder scanning progress, file counts, sizes, and watcher toggles.
+- Automatic folder-linked playlists for newly registered Study folders, ordered naturally across nested units and chapters.
+- Editable playlists supporting manual **Custom Order**, individual lesson exclusions, descriptions, **Auto-sync with Source Folder**, and **Reset to Automatic Order**.
+- Persistent deletion suppression so deleting a linked playlist never causes automatic recreation until explicitly requested via **Create Playlist**.
+- Learning Paths, Learning Hub, resume tracking, bookmarks, notes, Focus Mode, and Audio Mode.
 
-## Application Preview & Screenshots
+### Media Playback
+- Native HTML5 playback over a loopback HTTP `206 Partial Content` streaming server for instant range seeking.
+- On-demand bundled **FFmpeg** compatibility streaming (`remux` / audio-only `transcode`) for legacy containers (`AVI`, `FLV`, `WMV`, `MPG`, `MPEG`, `TS`) and Dolby audio (`AC3`, `E-AC3`, `DTS`).
+- Multi-audio track switching, subtitle support, playback speed controls, Cinema Mode, Audio Mode, A–B loop, Mini Player, and keyboard shortcuts.
+- Immediate outgoing progress persistence when seeking, switching items, closing the player, or exiting the app.
 
-The screenshots below demonstrate LocalFlix's comprehensive offline media experience, featuring the specialized Study Profile, recursive media cataloging, responsive video player, playlist management, detailed watch analytics, and customizable user settings.
+### Library Management & Interface
+- Incremental recursive scanning with folder-scoped progress cards, pause/resume/cancel, and Chokidar file watching.
+- Validated two-worker **FFmpeg** / **Sharp** thumbnail caching with multi-offset frame sampling and persistent negative cache.
+- Persistent **global collapsible sidebar** (`260 px` expanded / `72 px` icon-only) with right-side tooltips, keyboard (`Enter`/`Space`/`Escape`) toggling, and narrow-window auto-collapse.
+- Portaled **Quick Playlists** floating panel in collapsed mode with conditional Unicode search (`> 5` playlists), active highlight, and full context-menu management.
+- Strict offline Content-Security-Policy, bundled Inter/Outfit fonts, top-level React `ErrorBoundary`, and clean Windows menu bar.
 
-### 🎬 Main Application
+### Privacy & Performance
+- Zero outbound telemetry, analytics, or remote font requests.
+- Profile-scoped IPC authorization with active-workspace validation on media, playlist, folder, tag, and history handlers.
+- Bounded LRU artwork cache, persistent compact FFprobe cache, playback-aware thumbnail throttling, and clean shutdown of child processes and watchers.
 
-![LocalFlix Main Interface](screenshots/hero.png)
+## Screenshots
 
----
+All screenshots below use synthetic demonstration fixtures captured in isolated application data.
 
-### 🎓 Study Profile
+![Profile Selection](docs/images/profile-selection.png)
 
-The dedicated **Study Profile** provides a distraction-free learning environment tailored for video courses, modular tutorials, and structured educational media collections.
+| Entertainment Home | Study Home |
+| --- | --- |
+| ![Entertainment Home](docs/images/entertainment-home.png) | ![Study Home](docs/images/study-home.png) |
 
-| Study Dashboard | Learning Hub |
-| :---: | :---: |
-| ![Study Dashboard](screenshots/study-home.png) | ![Learning Hub](screenshots/learning-hub.png) |
-| *Study home view with course resume cards, study streaks, active learning progress, and modular chapter tracking.* | *Dedicated Learning Hub displaying course modules, categorized tutorial series, and curriculum navigation.* |
+| TV Shows Series Grouping | Study Folder Playlists |
+| --- | --- |
+| ![TV Shows](docs/images/tv-shows.png) | ![Study Playlists](docs/images/study-playlists.png) |
 
----
+| Movies Library | Video Player |
+| --- | --- |
+| ![Movies](docs/images/movies.png) | ![Video Player](docs/images/video-player.png) |
 
-### 📚 Library & Media Management
+| Settings & Version Status |
+| --- |
+| ![Settings](docs/images/settings.png) |
 
-Organize and browse local video directories with automated media classification, metadata resolution badges, and flexible sorting.
+## Technology Stack
 
-| Course Library Grid | Main Media Library |
-| :---: | :---: |
-| ![Course Library](screenshots/course-library.png) | ![Media Library](screenshots/library.png) |
-| *Course library catalog with structured course cards, total duration, and module completion indicators.* | *Virtual media grid featuring 4K/1080p resolution tags, quick search, and multi-format filtering.* |
+| Layer | Technology | Version | Purpose |
+| --- | --- | --- | --- |
+| Desktop Runtime | Electron | `45.8.2` | Windows desktop shell, tray, sandboxing, IPC |
+| UI Framework | React + TypeScript | `18.3.1` / `5.7.2` | Strictly typed modular renderer |
+| State | Zustand | `4.5.5` | Profile, media, player, sidebar, and UI stores |
+| Styling | Tailwind CSS | `3.4.16` | Token-based dark/light/OLED/midnight themes |
+| Routing | React Router DOM | `7.18.8` | Hash-based desktop navigation |
+| Database | SQLite + Prisma ORM | `6.1.0` (client `6.19.3`) | Local relational catalog and schema migrations |
+| Streaming Server | Express | `4.22.3` | Loopback HTTP `206` range & compat streaming |
+| Media Tools | `ffmpeg-static` / `ffprobe-static` | Bundled | Probing, thumbnails, and compat audio/remux |
+| Imaging | Sharp | `0.35.6` | Frame analysis and thumbnail encoding |
+| Watcher | Chokidar | `3.6.0` | Incremental local directory watching |
+| Build & Packaging | Vite + Electron Builder | `5.4.11` / `24.13.3` | Bundling, NSIS installer, portable EXE |
+| Testing | Vitest + Playwright Core | `2.1.8` / `1.55.1` | Unit, SQLite, and packaged Electron QA |
 
----
+## System Requirements
 
-### ▶️ Playback & Organization
+- **Operating System (tested):** Windows 10 or Windows 11 (64-bit x64). macOS and Linux targets are not currently validated.
+- **Runtime prerequisites for end users:** None — Electron, FFmpeg, FFprobe, Sharp, Prisma query engine, and fonts are bundled inside the Windows package.
+- **Development hardware verified:** Intel Core i3-10110U (`2C/4T`) with `8 GB` RAM (`~452 MB` steady 4-process idle working set).
+- **Development tooling:** Node.js `>= 22.14.0`, npm, and Git.
 
-Custom HTML5 video player with persistent resume timestamps, playback rate controls, and comprehensive playlist management.
+## Installation & Building
 
-| Video Player Experience | Playlist Management |
-| :---: | :---: |
-| ![Video Player](screenshots/player.png) | ![Playlists](screenshots/playlist.png) |
-| *Interactive player view with subtitle controls, playback speed toggles, seeking timeline, and resume prompts.* | *Custom playlist creator and queue organizer for continuous marathons and organized video collections.* |
+No public GitHub Release binaries are currently published for `1.2.0-RC1`. Build from source on Windows x64:
 
----
-
-### 📊 Analytics & Personalization
-
-Track detailed viewing statistics, study time, and organize media items with customizable color-coded tags.
-
-| Viewing & Study Statistics | Tag Management |
-| :---: | :---: |
-| ![Statistics Dashboard](screenshots/statistics.png) | ![Tags Management](screenshots/tags.png) |
-| *Analytics dashboard with watch time metrics, daily activity breakdown, format distribution, and completion rates.* | *Color-coded tag manager allowing custom categorization, filter chips, and fast topic-based filtering.* |
-
----
-
-### ⚙️ Settings & Profiles
-
-Multi-profile architecture and customizable settings engine supporting themes, accent colors, and developer diagnostics.
-
-| Application Preferences | Multi-Profile Switcher |
-| :---: | :---: |
-| ![Settings](screenshots/settings.png) | ![Profile Selection](screenshots/profile.png) |
-| *Application settings panel for theme selection (Dark, Light, OLED, Midnight), accent colors, and storage paths.* | *Profile switcher modal enabling isolated watch histories, custom avatars, and dedicated study or entertainment modes.* |
-
----
-
-## Tech Stack
-
-| Layer | Technology | Purpose |
-| :--- | :--- | :--- |
-| **Desktop Shell** | [Electron 34](https://www.electronjs.org/) | Cross-platform desktop runtime, IPC ContextBridge |
-| **Frontend Framework** | [React 18](https://react.dev/) + [TypeScript 5.7](https://www.typescriptlang.org/) | Component-driven, strictly typed UI layer |
-| **State Management** | [Zustand 4.5](https://github.com/pmndrs/zustand) | Centralized, reactive state stores with selector memoization |
-| **Styling & Design System** | [Tailwind CSS 3.4](https://tailwindcss.com/) + CSS Tokens | Custom HSL design tokens, responsive layouts, glassmorphism |
-| **Database & ORM** | [SQLite](https://www.sqlite.org/) + [Prisma ORM 6.1](https://www.prisma.io/) | Fast, transactional relational storage in user AppData |
-| **Streaming Server** | [Express 4](https://expressjs.com/) | Local HTTP 206 range request streaming daemon |
-| **Concurrency** | Node.js `worker_threads` | Isolated metadata worker pool and thumbnail generation |
-| **Media Probing** | `ffmpeg-static` / `ffprobe-static` / `fluent-ffmpeg` | Audio/video stream extraction and metadata analysis |
-| **Image Processing** | [Sharp 0.33](https://sharp.pixelplumbing.com/) | Fast thumbnail generation and WebP poster compression |
-| **Build & Packaging** | [Vite 5](https://vitejs.dev/) + [electron-builder 24](https://www.electron.build/) | Fast HMR dev server & NSIS Windows installers |
-
----
-
-## System Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                           ELECTRON RUNTIME                              │
-│                                                                         │
-│  ┌─────────────────────────┐           ┌─────────────────────────────┐  │
-│  │   Renderer Process      │           │     Main Process            │  │
-│  │   (React 18 + Zustand)  │  ◄─────►  │     (Node.js + Electron)    │  │
-│  │   - UI Components       │    IPC    │     - Window Management     │  │
-│  │   - Page Routing        │  Context  │     - Express 206 Server    │  │
-│  │   - Video Player Controls│  Bridge  │     - Prisma SQLite Client  │  │
-│  └─────────────────────────┘           └──────────────┬──────────────┘  │
-│                                                       │                 │
-│                                              Worker Thread Pool         │
-│                                                       ▼                 │
-│                                        ┌─────────────────────────────┐  │
-│                                        │  Metadata & Thumbnail Pool  │  │
-│                                        │  - ffprobe stream analysis  │  │
-│                                        │  - sharp image extraction   │  │
-│                                        │  - MediaClassifier Engine   │  │
-│                                        └─────────────────────────────┘  │
-└─────────────────────────────────────────────────────────────────────────┘
+```powershell
+git clone https://github.com/teckyamit/LocalFlix.git
+cd LocalFlix
+npm ci
+npm run prisma:generate
+npm run build:win
+npm run release:verify
 ```
 
----
+The build writes:
+- `release/LocalFlix-Setup-1.2.0-x64.exe` (NSIS installer, current-user)
+- `release/LocalFlix-Portable-1.2.0-x64.exe` (self-extracting portable executable)
+- `release/win-unpacked/LocalFlix.exe` (unpacked desktop application)
 
-## Getting Started
+> **Code Signing:** Packaged Windows binaries are currently **unsigned** (`NotSigned`). Windows Defender SmartScreen may display an "Unknown publisher" prompt. See [docs/INSTALLATION.md](docs/INSTALLATION.md) for safe installation and portable data-storage details.
 
-### Prerequisites
-- **Node.js**: v20.x or v22.x LTS
-- **npm**: v10.x or higher
-- **Git**
+## Development Setup
 
-### Installation
+```powershell
+# Install dependencies (clean lockfile install)
+npm ci
 
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/your-username/localflix.git
-   cd localflix
-   ```
+# Generate Prisma Client
+npm run prisma:generate
 
-2. **Install dependencies**:
-   ```bash
-   npm install
-   ```
+# Run development server + Electron window
+npm run dev
 
-3. **Generate Prisma Client**:
-   ```bash
-   npm run prisma:generate
-   ```
-
-4. **Launch Development Server**:
-   ```bash
-   npm run dev
-   ```
-
-### Production Build & Packaging
-
-```bash
-# Type check and build bundles fast
+# Verification commands
+npm run typecheck
+npm run lint
+npm test
 npm run build:fast
-
-# Package production Windows installer (NSIS & Portable EXE)
-npm run build
 ```
 
-The production executables will be output to the `release/` directory.
+No personal database or media library is required to develop or run automated tests. Development sessions store isolated data in `%APPDATA%\LocalFlix-Development\`.
 
----
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) and [docs/TESTING.md](docs/TESTING.md) for details.
 
 ## Project Structure
 
-```
+```text
 LocalFlix/
-├── docs/                        # Architecture guides, API reference, & manuals
-├── prisma/                      # Prisma ORM schema & migrations
-│   ├── schema.prisma            # Relational models (Profile, Video, Folder, Playlist)
-│   └── migrations/              # SQLite database schema migration history
-├── screenshots/                 # Application preview screenshots
+├── assets/                   # Branding logos
+├── build/                    # Icons and NSIS installer hooks
+├── docs/                     # User, architecture, database, and developer guides
+│   └── images/               # Public-safe synthetic UI screenshots
+├── prisma/                   # Prisma schema, runtime DDL, and migrations
+├── scripts/                  # Build, verification, cleanup, and QA scripts
 ├── src/
-│   ├── main/                    # Electron Main Process & Backend Services
-│   │   ├── main.ts              # Electron entry point & lifecycle handlers
-│   │   ├── preload.ts           # Secure ContextBridge IPC whitelist
-│   │   ├── db.ts                # Prisma singleton instance
-│   │   ├── server.ts            # Local HTTP 206 video streaming server
-│   │   ├── controllers/         # IPC message routers
-│   │   ├── repositories/        # Database access layer
-│   │   ├── services/            # Core business services (Scanner, History, Stats)
-│   │   │   └── pipeline/        # Multi-stage background scan engine
-│   │   └── workers/             # Node.js worker_threads (metadata.worker.ts)
-│   │
-│   ├── shared/                  # Shared Types, Classifier & Versioning
-│   │   ├── services/            # MediaClassifier (Movies, TV, Music, Clips)
-│   │   ├── developerHub.ts      # Living documentation models
-│   │   └── version.ts           # Semantic version info (v1.0.0)
-│   │
-│   └── renderer/                # React 18 User Interface
-│       └── src/
-│           ├── App.tsx          # App router, global modal overlays & telemetry
-│           ├── main.tsx         # React root mount
-│           ├── index.css        # CSS design tokens, HSL palettes & animations
-│           ├── pages/           # Pages (Home, Library, Player, Playlists, etc.)
-│           ├── components/      # Modular UI components
-│           │   ├── common/      # Reusable cards, buttons, modals, widgets
-│           │   ├── onboarding/  # First launch guide & spotlight overlay
-│           │   └── profile/     # Profile management dialogs
-│           ├── stores/          # Zustand stores (useMediaStore, usePlayerStore)
-│           └── utils/           # Time formatters, title parsers, search helpers
-└── tests/                       # Vitest unit and integration test suite
+│   ├── main/                 # Electron main process, IPC, DB, streaming, services
+│   │   ├── controllers/      # IPC controllers
+│   │   ├── repositories/     # Prisma data access layer
+│   │   ├── services/         # Scanning, thumbnails, Study sync, compat streaming
+│   │   └── workers/          # Background metadata worker
+│   ├── shared/               # Cross-process types, formatting, classifiers, compatibility
+│   └── renderer/             # React 18 UI, stores, hooks, pages, and components
+└── tests/                    # Vitest unit and SQLite integration suite (32 files)
 ```
 
----
+## Data Storage & Privacy
 
-## Usage Guide
+- All data stays locally in `%APPDATA%\LocalFlix` (`database.db`, `thumbnails/`, `window-state.json`, `player_data/`).
+- No media files, paths, viewing habits, or search terms leave the machine.
+- The renderer runs with `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, and an offline-only Content-Security-Policy.
+- See [docs/DATABASE.md](docs/DATABASE.md) and [docs/BACKUP_AND_RECOVERY.md](docs/BACKUP_AND_RECOVERY.md).
 
-1. **First Launch**: When launching LocalFlix for the first time, choose or create a user profile (e.g. *Personal*, *Movies*, or *Study*).
-2. **Add Library Folders**: Open **Library** or click **Add Folder** to select any local directories containing video or audio files.
-3. **Background Scanning**: The task manager automatically scans directories recursively, extracting durations, codecs, resolutions, and poster thumbnails in background worker threads.
-4. **Browse & Filter**: Filter your library by Media Type (Movies, TV Shows, Music Videos), Genre, Year, Tags, or Resolution (4K, 1080p, 720p).
-5. **Playback**: Click any title to open the native player. Adjust playback speed, volume, toggle fullscreen, or switch audio tracks.
-6. **Resume Anytime**: LocalFlix remembers where you left off. Returning to previously played media presents a seamless resume prompt.
-7. **Custom Playlists**: Create organized playlists for series marathons, study sessions, or music video mixes.
+## Backup & Recovery
 
----
+1. Exit LocalFlix completely (including the system tray).
+2. Copy `%APPDATA%\LocalFlix` to a separate backup location.
+3. Alternatively, use **Settings → Advanced → Backup Database** for a verified SQLite snapshot.
 
-## Data & Privacy
-
-- **100% Offline**: LocalFlix does not upload, share, or sync your video files, file paths, or viewing activity with any cloud service.
-- **Local Relational Storage**: All metadata, playback history, and thumbnails reside exclusively in your local application directory (`%APPDATA%/LocalFlix`).
-- **No Third-Party Trackers**: Zero telemetry trackers or analytics beacons are bundled in the application.
-
----
-
-## Detailed Technical Documentation
-
-Explore comprehensive architecture guides in the [`docs/`](./docs/README.md) directory:
-- [Architecture & IPC Specifications](./docs/ARCHITECTURE.md)
-- [Database Schema & Prisma ORM](./docs/DATABASE.md)
-- [Background Scanner Pipeline](./docs/SCANNER.md)
-- [Worker Threads Concurrency](./docs/WORKERS.md)
-- [Task Manager & Scan Dashboard](./docs/TASK_MANAGER.md)
-- [Performance & Event Loop Protection](./docs/PERFORMANCE.md)
-- [Testing & Quality Assurance Guide](./docs/TESTING.md)
-- [Development Build & Packaging](./docs/BUILD_GUIDE.md)
-- [Frequently Asked Questions](./docs/FAQ.md)
-
----
+Restore instructions and schema migration protections are documented in [docs/BACKUP_AND_RECOVERY.md](docs/BACKUP_AND_RECOVERY.md).
 
 ## Known Limitations
 
-- **Hardware Decoding**: Video codec support depends on Chromium's native hardware decoder capabilities (H.264, VP8/VP9, AV1, and supported WebM/MP4 containers).
-- **Desktop Only**: LocalFlix is designed specifically as an offline desktop application for Windows (macOS and Linux builds configurable via electron-builder).
+- Windows installers and portable executables are **unsigned** (`NotSigned`).
+- Native NSIS install/upgrade/uninstall lifecycle testing on a clean VM/Sandbox is pending.
+- Physical Windows monitor scaling (`125%`–`200%`) and multi-monitor moves have not been tested (Chromium-emulated scales passed).
+- A continuous 30–60 minute endurance playback soak has not yet been executed.
+- `npm audit` reports dev/build-time advisories (including `prisma` CLI, excluded from packaged `app.asar`).
+- Portable mode shares `%APPDATA%\LocalFlix` unless launched with `--user-data-dir=<path>`.
+- Automatic remote update checking is not implemented (offline placeholder toggle exists in Settings).
+- Playback codec coverage depends on Chromium decoding and bundled FFmpeg compatibility fallback; see [docs/PLAYBACK_COMPATIBILITY.md](docs/PLAYBACK_COMPATIBILITY.md).
 
----
+## Roadmap
+
+See [docs/ROADMAP.md](docs/ROADMAP.md) for completed milestones and planned future improvements.
+
+## Documentation
+
+Full documentation index: [docs/README.md](docs/README.md)
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [Changelog](CHANGELOG.md)
+- [Development Guide](docs/DEVELOPMENT.md)
+- [Installation Guide](docs/INSTALLATION.md)
+- [User Guide](docs/USER_GUIDE.md)
+- [Study Profile](docs/STUDY_PROFILE.md)
+- [Entertainment Profile](docs/ENTERTAINMENT_PROFILE.md)
+- [Playback Compatibility](docs/PLAYBACK_COMPATIBILITY.md)
+- [Database & Migrations](docs/DATABASE.md)
+- [Backup & Recovery](docs/BACKUP_AND_RECOVERY.md)
+- [Testing Guide](docs/TESTING.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
+
+## Contributing & Security
+
+- Contributions: [CONTRIBUTING.md](CONTRIBUTING.md)
+- Security reporting: [SECURITY.md](SECURITY.md)
+- Issues & feedback: [GitHub Issues](https://github.com/teckyamit/LocalFlix/issues)
 
 ## License
 
-This project is licensed under the **[MIT License](./LICENSE)**.
+Licensed under the [MIT License](LICENSE).
