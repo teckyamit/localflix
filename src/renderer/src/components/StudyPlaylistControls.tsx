@@ -44,7 +44,7 @@ export function StudyPlaylistControls({ id, onReset }: { id: string; onReset?: (
         type="button"
         className="text-xs font-semibold hover:text-white disabled:opacity-50"
         disabled={busy}
-        onClick={() => void change('reset')}
+        onClick={() => {if(!link.manualOrder||confirm('Replace the saved custom order with Learning Order?'))void change('reset')}}
       >
         Reset to Automatic Order
       </button>

@@ -93,6 +93,8 @@ function detectRuntimeHevcSupport(): boolean {
   }
 }
 
+declare const __REAL_LIBRARY_PREVIEW__: boolean;
+
 export default function Player() {
   const { 
     currentVideo, 
@@ -883,6 +885,45 @@ export default function Player() {
       video.removeEventListener('waiting', handleWaiting);
     };
   }, [currentVideo?.id]);
+
+  // The preview serves the original captions separately, including on remuxed
+  // streams. Reattach on a compatibility seek because its time origin changes.
+  useEffect(() => {
+    if (typeof __REAL_LIBRARY_PREVIEW__ === 'undefined' || !__REAL_LIBRARY_PREVIEW__ ||
+        !subtitlesEnabled || !streamUrl || !videoRef.current || !currentId) return;
+    const direct = window.api?.streamUrl(currentId);
+    if (!direct || streamUrl.split('?')[0] !== direct) return;
+    const url = new URL(direct);
+    url.pathname = url.pathname.replace('/stream/', '/subtitles/');
+    const offset = new URL(streamUrl).searchParams.get('start');
+    if (offset) url.searchParams.set('start', offset);
+    const track = document.createElement('track');
+    track.kind = 'subtitles';
+    track.label = 'Original subtitles';
+    track.default = true;
+    // Use the same origin-checked request as the player probe. Chromium
+    // can send a different Origin for a file:// document's track request.
+    const video = videoRef.current;
+    const controller = new AbortController();
+    let objectUrl: string | undefined;
+    void fetch(url, { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) return;
+        const text = await response.blob();
+        if (controller.signal.aborted) return;
+        objectUrl = URL.createObjectURL(text);
+        track.src = objectUrl;
+        video.appendChild(track);
+        track.track.mode = 'showing';
+      })
+      .catch(() => { /* No readable text track or the source changed. */ });
+    return () => {
+      controller.abort();
+      track.track.mode = 'disabled';
+      track.remove();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [currentId, streamUrl, subtitlesEnabled]);
 
   // Play/Pause sync (skip while streamUrl is temporarily empty during probe/episode handoff)
   useEffect(() => {

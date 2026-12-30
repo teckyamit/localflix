@@ -8,7 +8,8 @@ export function usePersistentSort<T extends string>(
   storageKey: string,
   defaultOption: T,
   defaultAsc: boolean = true,
-  profileId?: string | { id?: string } | null
+  profileId?: string | { id?: string } | null,
+  isolated = false
 ) {
   const profileKey = typeof profileId === 'object' && profileId !== null ? (profileId.id || 'entertainment') : (profileId || 'entertainment');
   const effectiveKey = `${profileKey}-${storageKey}`;
@@ -17,7 +18,7 @@ export function usePersistentSort<T extends string>(
     try {
       const saved = localStorage.getItem(`localflix-sort-option-${effectiveKey}`);
       if (saved) return saved as T;
-      const globalSaved = localStorage.getItem(`localflix-sort-option-default-${defaultOption}`);
+      const globalSaved = isolated ? null : localStorage.getItem(`localflix-sort-option-default-${defaultOption}`);
       if (globalSaved) return globalSaved as T;
     } catch (e) {
       console.warn('Failed to read sort option from localStorage', e);
@@ -29,7 +30,7 @@ export function usePersistentSort<T extends string>(
     try {
       const saved = localStorage.getItem(`localflix-sort-asc-${effectiveKey}`);
       if (saved !== null) return saved === 'true';
-      const globalSaved = localStorage.getItem('localflix-sort-asc-default');
+      const globalSaved = isolated ? null : localStorage.getItem('localflix-sort-asc-default');
       if (globalSaved !== null) return globalSaved === 'true';
     } catch (e) {
       console.warn('Failed to read sort asc from localStorage', e);
@@ -43,7 +44,7 @@ export function usePersistentSort<T extends string>(
       if (saved) {
         setSortOptionState(saved as T);
       } else {
-        const globalSaved = localStorage.getItem(`localflix-sort-option-default-${defaultOption}`);
+        const globalSaved = isolated ? null : localStorage.getItem(`localflix-sort-option-default-${defaultOption}`);
         if (globalSaved) {
           setSortOptionState(globalSaved as T);
         } else {
@@ -55,7 +56,7 @@ export function usePersistentSort<T extends string>(
       if (savedAsc !== null) {
         setSortAscState(savedAsc === 'true');
       } else {
-        const globalSaved = localStorage.getItem('localflix-sort-asc-default');
+        const globalSaved = isolated ? null : localStorage.getItem('localflix-sort-asc-default');
         if (globalSaved !== null) {
           setSortAscState(globalSaved === 'true');
         } else {
@@ -65,19 +66,19 @@ export function usePersistentSort<T extends string>(
     } catch (e) {
       console.warn('Error reading persistent sort state:', e);
     }
-  }, [effectiveKey, defaultOption, defaultAsc]);
+  }, [isolated, effectiveKey, defaultOption, defaultAsc]);
 
   const setSortOption = useCallback(
     (option: T) => {
       setSortOptionState(option);
       try {
         localStorage.setItem(`localflix-sort-option-${effectiveKey}`, option);
-        localStorage.setItem(`localflix-sort-option-default-${defaultOption}`, option);
+        if(!isolated)localStorage.setItem(`localflix-sort-option-default-${defaultOption}`, option);
       } catch (e) {
         console.warn('Failed to write sort option to localStorage', e);
       }
     },
-    [effectiveKey, defaultOption]
+    [isolated, effectiveKey, defaultOption]
   );
 
   const setSortAsc = useCallback(
@@ -86,14 +87,14 @@ export function usePersistentSort<T extends string>(
         const next = typeof asc === 'function' ? asc(prev) : asc;
         try {
           localStorage.setItem(`localflix-sort-asc-${effectiveKey}`, String(next));
-          localStorage.setItem('localflix-sort-asc-default', String(next));
+          if(!isolated)localStorage.setItem('localflix-sort-asc-default', String(next));
         } catch (e) {
           console.warn('Failed to write sort asc to localStorage', e);
         }
         return next;
       });
     },
-    [effectiveKey]
+    [isolated, effectiveKey]
   );
 
   return { sortOption, setSortOption, sortAsc, setSortAsc };

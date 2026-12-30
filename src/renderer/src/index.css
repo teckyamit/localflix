@@ -281,6 +281,81 @@
   stroke: var(--color-accent) !important;
 }
 
+
+/* A single opaque page edge reveals the stationary sidebar. A separate animated
+   clip can lag behind the compositor and expose a gap on busy media pages. */
+#app-sidebar-nav {
+  width: var(--panel-width);
+}
+#app-sidebar-nav:is([data-collapsed="true"], [data-sliding]) {
+  width: var(--rail-width);
+}
+[data-sidebar-content] {
+  position: relative;
+}
+#app-sidebar-nav[data-sliding] + [data-sidebar-content] {
+  background-color: var(--app-bg);
+  z-index: 2;
+}
+[data-sidebar-panel] {
+  width: var(--panel-width);
+  overflow: hidden;
+  z-index: 1;
+}
+[data-sidebar-edge] {
+  right: 0;
+  z-index: 3;
+}
+[data-sidebar-panel] > :first-child > :first-child,
+[data-testid="sidebar-profile-trigger"] > :first-child {
+  width: var(--rail-width);
+}
+[data-sidebar-panel] > :first-child > [data-sidebar-label] {
+  margin-left: -0.75rem;
+}
+/* Rows contain fixed-size, overflow-clipped cards. Avoid prepainting hundreds
+   of offscreen hover surfaces on the single content-width change. */
+[data-media-strip] > .flex-none {
+  content-visibility: auto;
+}
+[data-media-strip] > .flex-none:not(:hover) > .opacity-0 {
+  backdrop-filter: none;
+}
+.sidebar-link {
+  display: flex;
+  align-items: center;
+  height: 2.75rem;
+  margin-left: calc(var(--rail-width) / 2 - 1.375rem);
+  margin-right: .65rem;
+  padding-left: calc(1.375rem - 9px);
+  gap: .85rem;
+}
+.sidebar-link.sidebar-active {
+  box-shadow: inset 4px 0 var(--color-accent);
+}
+.sidebar-quick {
+  width: var(--rail-width);
+}
+#app-sidebar-nav[data-collapsed="true"]:not([data-sliding]) [data-sidebar-panel] {
+  width: var(--rail-width);
+}
+#app-sidebar-nav[data-collapsed="true"]:not([data-sliding]) [data-sidebar-scroll] {
+  width: var(--rail-width);
+}
+#app-sidebar-nav[data-collapsed="true"]:not([data-sliding]) .sidebar-link {
+  width: 2.75rem;
+  justify-content: center;
+  padding: 0;
+  margin-right: 0;
+}
+#app-sidebar-nav[data-collapsed="true"]:not([data-sliding]) [data-sidebar-label] {
+  display: none;
+}
+#app-sidebar-nav[data-collapsed="true"]:not([data-sliding]) [data-testid="sidebar-profile-trigger"] {
+  width: var(--rail-width);
+  padding-right: 0;
+}
+
 /* Disable animations if toggled off */
 [data-animations="false"] * {
   animation: none !important;
@@ -391,4 +466,41 @@
   background: linear-gradient(90deg, var(--app-surface) 25%, var(--app-card-hover) 50%, var(--app-surface) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.5s infinite linear;
+}
+
+/* Keep lesson numbers and actions usable when the sidebar narrows a course. */
+[data-study-table] {
+  container: study-table / inline-size;
+}
+@container study-table (max-width: 1150px) {
+  :is([data-course-heading], [data-course-row]) {
+    grid-template-columns: 70px minmax(185px, 1fr) minmax(130px, 18%) 80px 100px 150px;
+    column-gap: 10px;
+    padding-inline: 14px;
+  }
+  [data-course-filters] {
+    flex-direction: column;
+    align-items: start;
+    padding-inline: 14px;
+  }
+}
+@container study-table (max-width: 850px) {
+  :is([data-course-heading], [data-course-row]) {
+    grid-template-columns: 70px minmax(165px, 1fr) 130px 80px 150px;
+  }
+  :is([data-course-heading], [data-course-row]) > :nth-child(5) {
+    display: none;
+  }
+}
+@container study-table (max-width: 690px) {
+  :is([data-course-heading], [data-course-row]) {
+    grid-template-columns: 70px minmax(150px, 1fr) 115px 150px;
+  }
+  :is([data-course-heading], [data-course-row]) > :nth-child(4) {
+    display: none;
+  }
+  [data-course-filters] > div {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
 }

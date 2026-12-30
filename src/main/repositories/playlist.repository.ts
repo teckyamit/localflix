@@ -20,7 +20,7 @@ export class PlaylistRepository {
               },
             },
           },
-          orderBy: { order: 'asc' },
+          orderBy: [{ order: 'asc' },{videoId:'asc'}],
         },
       },
     });
@@ -46,7 +46,7 @@ export class PlaylistRepository {
               },
             },
           },
-          orderBy: { order: 'asc' },
+          orderBy: [{ order: 'asc' },{videoId:'asc'}],
         },
       },
     });

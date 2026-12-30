@@ -1,7 +1,8 @@
 import {studyPlaylists} from '../services/study-source';
 import { isMedia } from '../server';
 import { handle } from '../ipc';
-import { dialog, BrowserWindow } from 'electron';
+import { dialog, BrowserWindow, shell } from 'electron';
+import { watchUrl } from '../../shared/course-match';
 import { backupBeforeChange, restoreStorage, snapshot } from '../storage';
 import { databaseFile, schemaFile, prisma } from '../db';
 import { IPC_CHANNELS } from '../../shared/ipc-channels';
@@ -326,6 +327,11 @@ export class VideoController {
       const link=await prisma.studySource.findUniqueOrThrow({where:{playlistId}});
       return studyPlaylists.apply(profile.id,link.folderId,action,playlistId);
     });
+    handle('playlist:sequence',async (_event,input:import('../../shared/course-import').SequenceRequest)=>{
+      const active=await this.profileRepository.getActive();
+      if(!active)throw Error('No active profile');
+      return studyPlaylists.sequence(active.id,input);
+    });
     handle('playlist:create', async (_event, { name, description }) => {
       const active = await this.profileRepository.getActive();
       if (!active) return null;
@@ -336,6 +342,8 @@ export class VideoController {
       const active = await this.profileRepository.getActive();
       if (!active) return [];
       const playlists = await this.playlistRepository.getAll(active.id);
+      // Study scans own metadata. Reordering a course must never probe the library.
+      if (describeProfile(active).kind === 'study') return playlists;
       let anyUpdated = false;
       for (const p of playlists) {
         if (p.studySource) continue;
@@ -411,6 +419,22 @@ export class VideoController {
       return this.playlistRepository.updateVideosOrder(playlistId, videoOrders);
     });
 
+    handle('playlist:open-course-video',async (_event,{youtube})=>{
+      const url=typeof youtube==='string'&&watchUrl(youtube);
+      if(!url)throw Error('Invalid YouTube video ID.');
+      await shell.openExternal(url);
+    });
+    handle('playlist:export-course-report',async (_event,{format,text})=>{
+      if(!mainWindow||!['csv','json'].includes(format)||typeof text!=='string'||text.length>32*1024*1024)throw Error('Invalid report.');
+      const result=await dialog.showSaveDialog(mainWindow,{
+        title:'Export Report',defaultPath:'Course comparison.'+format,
+        filters:[{name:format.toUpperCase(),extensions:[format]}]
+      });
+      if(result.canceled||!result.filePath)return false;
+      if(path.extname(result.filePath).toLowerCase()!=='.'+format)throw Error('Check the report file extension.');
+      await fs.promises.writeFile(result.filePath,text,'utf8');
+      return true;
+    });
     handle('playlist:export', async (_event, id: string) => {
       if (!mainWindow) return { success: false, error: 'No active window' };
       const playlist = await this.playlistRepository.getById(id);

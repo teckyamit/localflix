@@ -66,7 +66,8 @@ export default function SidebarTooltip({
   const showNow = () => {
     if (!enabled || !wrapperRef.current || typeof window === 'undefined') return;
     const rect = wrapperRef.current.getBoundingClientRect();
-    setCoords(clampTooltipPosition(rect, window.innerWidth, window.innerHeight));
+    const edge=wrapperRef.current.closest('aside')?.getBoundingClientRect().right ?? rect.right;
+    setCoords(clampTooltipPosition({right:Math.max(edge,rect.right),top:rect.top,height:rect.height}, window.innerWidth, window.innerHeight));
   };
 
   const scheduleShow = () => {
@@ -85,7 +86,13 @@ export default function SidebarTooltip({
       if (e.key === 'Escape') hide();
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('scroll',hide,true);
+    window.addEventListener('resize',hide);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('scroll',hide,true);
+      window.removeEventListener('resize',hide);
+    };
   }, [coords, hide]);
 
   useEffect(() => () => clearTimer(), [clearTimer]);
@@ -110,12 +117,13 @@ export default function SidebarTooltip({
             data-testid="sidebar-tooltip"
             style={{
               top: `${coords.top}px`,
+              maxHeight:'calc(100vh - 16px)',
               left: `${coords.left}px`,
               backgroundColor: 'var(--tooltip-bg)',
               borderColor: 'var(--tooltip-border)',
               color: 'var(--tooltip-text)',
             }}
-            className="fixed z-[70] pointer-events-none px-2.5 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap shadow-xl select-none transition-opacity duration-100 motion-reduce:transition-none"
+            className="fixed z-[70] pointer-events-none px-2.5 py-1.5 rounded-lg border text-xs font-semibold max-w-[min(200px,calc(100vw-16px))] break-words whitespace-normal shadow-xl select-none transition-opacity duration-100 motion-reduce:transition-none"
           >
             {label}
           </div>,

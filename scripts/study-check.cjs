@@ -262,7 +262,11 @@ s.run(async () => {
     'Tag',
     'Profile',
   ]) {
-    for (const [key, value] of before[table]) assert.deepEqual(after[table].get(key), value, table);
+    for (const [key, value] of before[table]) {
+      // A pre-v3 playlist receives exactly one nullable column. Check every original field.
+      const expected = table === 'Playlist' ? { courseState: null, ...value } : value;
+      assert.deepEqual(after[table].get(key), expected, table);
+    }
   }
   for (const table of ['Video', 'Folder'])
     for (const [key, row] of before[table]) {

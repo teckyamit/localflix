@@ -1,3 +1,5 @@
+import { realPreview } from './real-preview';
+import { runTool } from './native-tools';
 import express from 'express';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -72,6 +74,30 @@ export function startExpressServer(port = 0, origin = 'null'): Promise<string> {
       return;
     }
     next();
+  });
+  // Compatibility streaming omits subtitles. Read the original text track on
+  // demand using the same active-profile ownership check as media streaming.
+  if (realPreview) api.get(prefix + '/subtitles/:id', async (req, res) => {
+    try {
+      const settings = await prisma.settings.findUnique({ where: { id: 'global_settings' } });
+      if (!settings?.activeProfileId) return void res.sendStatus(404);
+      const video = await prisma.video.findFirst({
+        where: { id: req.params.id, profileId: settings.activeProfileId },
+        select: { filePath: true },
+      });
+      if (!video || !isMedia(video.filePath) || !(await fs.promises.lstat(video.filePath)).isFile())
+        return void res.sendStatus(404);
+      const offset = Number(req.query.start ?? 0);
+      if (!Number.isFinite(offset) || offset < 0) return void res.sendStatus(400);
+      const stem = video.filePath.slice(0, -path.extname(video.filePath).length);
+      const sidecars = ['.vtt', '.srt', '.ass', '.ssa'].map(ext => stem + ext);
+      const external = sidecars.find(f => fs.existsSync(f) && fs.lstatSync(f).isFile());
+      const text = await runTool('ffmpeg', [
+        '-nostdin', ...(offset ? ['-ss', offset.toFixed(3)] : []),
+        '-i', external ?? video.filePath, '-map', '0:s:0', '-c:s', 'webvtt', '-f', 'webvtt', 'pipe:1',
+      ]);
+      res.type('text/vtt').send(text);
+    } catch { res.sendStatus(404); }
   });
   api.get(prefix + '/probe/:id', async (req, res) => {
     try {

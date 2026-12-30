@@ -1,5 +1,7 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import {
+  SIDEBAR_ANIMATION_DURATION,
+  SIDEBAR_ANIMATION_EASING,
   SIDEBAR_AUTO_COLLAPSE_BREAKPOINT,
   SIDEBAR_COLLAPSED_WIDTH,
   SIDEBAR_EXPANDED_WIDTH,
@@ -9,6 +11,7 @@ import {
   resolveEffectiveCollapsed,
   useSidebarStore,
 } from '../src/renderer/src/stores/useSidebarStore';
+import { sidebarMotion } from '../src/renderer/src/hooks/useSidebarMotion';
 import { clampTooltipPosition } from '../src/renderer/src/components/common/SidebarTooltip';
 import { getProfileConfig } from '../src/renderer/src/config/profileConfig';
 import { switchAppearance } from '../src/renderer/src/stores/useAppearanceStore';
@@ -42,6 +45,9 @@ describe('Global collapsible sidebar store & layout helpers', () => {
     expect(readSidebarCollapsed()).toBe(false);
     expect(getSidebarWidthPx(false)).toBe(SIDEBAR_EXPANDED_WIDTH);
     expect(getSidebarWidthPx(true)).toBe(SIDEBAR_COLLAPSED_WIDTH);
+    expect(SIDEBAR_EXPANDED_WIDTH).toBe(220);
+    expect(SIDEBAR_ANIMATION_DURATION).toBe(155);
+    expect(SIDEBAR_ANIMATION_EASING).toBe('cubic-bezier(0.2, 0, 0, 1)');
     expect(SIDEBAR_COLLAPSED_WIDTH).toBe(72);
     expect(SIDEBAR_AUTO_COLLAPSE_BREAKPOINT).toBe(960);
 
@@ -139,5 +145,72 @@ describe('Global collapsible sidebar store & layout helpers', () => {
     expect(study.nav.music).toBe(false);
     expect(study.labels.library).toBe('Course Library');
     expect(study.labels.playlists).toBe('Learning Paths');
+  });
+});
+
+describe('Sidebar motion lifecycle', () => {
+  function setup(fixed = false) {
+    const tracks: {
+      reverse: ReturnType<typeof vi.fn>;
+      cancel: ReturnType<typeof vi.fn>;
+      onfinish: (() => void) | null;
+      playState: string;
+    }[] = [];
+    const animate = vi.fn((_frames: Keyframe[], _timing: KeyframeAnimationOptions) => {
+      const track = { reverse: vi.fn(), cancel: vi.fn(), onfinish: null, playState: 'running' };
+      tracks.push(track);
+      return track;
+    });
+    const rail = {
+      nextElementSibling: {
+        querySelectorAll: () => [{ animate }],
+        animate,
+        hasAttribute: () => true,
+        querySelector: (selector: string) => selector.startsWith('.fixed') && fixed,
+      },
+      querySelector: () => ({ animate }),
+      setAttribute: vi.fn(),
+      removeAttribute: vi.fn(),
+    };
+    return { tracks, rail, animate, controller: sidebarMotion(rail as unknown as HTMLElement) };
+  }
+
+  it('reverses three synchronized tracks in place and releases all on completion', () => {
+    const { controller, tracks, animate, rail } = setup();
+    for (let i = 0; i < 30; i++) controller.move(i % 2 === 0, true);
+    expect(animate).toHaveBeenCalledTimes(3);
+    expect(animate.mock.calls[0][0]).toEqual({ translate: ['148px', '0px'] });
+    for (const [, timing] of animate.mock.calls) expect(timing.duration).toBe(155);
+    tracks[0].playState = 'finished';
+    tracks[0].onfinish!();
+    for (const track of tracks) {
+      expect(track.reverse).toHaveBeenCalledTimes(29);
+      expect(track.cancel).toHaveBeenCalledOnce();
+      expect(track.onfinish).toBeNull();
+    }
+    expect(rail.removeAttribute).toHaveBeenCalledWith('data-sliding');
+  });
+
+  it('skips disabled motion and ignores stale completions after cleanup or unmount', () => {
+    const { controller, tracks } = setup();
+    controller.move(true, false);
+    expect(tracks).toHaveLength(0);
+    controller.move(false, true);
+    const stale = tracks[0].onfinish!;
+    controller.clear();
+    controller.move(true, true);
+    tracks[0].playState = 'finished';
+    stale();
+    expect(tracks[3].cancel).not.toHaveBeenCalled();
+    controller.clear();
+    controller.clear();
+    for (const track of tracks) expect(track.cancel).toHaveBeenCalledOnce();
+  });
+
+  it('keeps fixed children viewport-relative', () => {
+    const { controller, animate } = setup(true);
+    controller.move(false, true);
+    expect(animate.mock.calls[0][0]).toEqual({ left: ['0px', '148px'] });
+    controller.clear();
   });
 });

@@ -28,6 +28,7 @@ function isExternal(id: string): boolean {
 
 export default defineConfig({
   base: './',
+  define: { __REAL_LIBRARY_PREVIEW__: JSON.stringify(process.env.LOCALFLIX_REAL_PREVIEW_BUILD === '1') },
   plugins: [
     react(),
     ...(!process.env.VITEST ? [
@@ -35,6 +36,7 @@ export default defineConfig({
         {
           entry: path.resolve(__dirname, 'src/main/main.ts'),
           vite: {
+            define: { __REAL_LIBRARY_PREVIEW__: JSON.stringify(process.env.LOCALFLIX_REAL_PREVIEW_BUILD === '1') },
             build: {
               outDir: path.resolve(__dirname, 'dist-electron'),
               minify: false,

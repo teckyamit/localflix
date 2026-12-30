@@ -106,6 +106,9 @@ try {
       ipcRenderer.on('study:changed',listener);
       return ()=>{ipcRenderer.removeListener('study:changed',listener);};
     },
+    openCourseVideo:(playlistId:string,youtube:string)=>ipcRenderer.invoke('playlist:open-course-video',{playlistId,youtube}),
+    exportCourseReport:(playlistId:string,format:'csv'|'json',text:string)=>ipcRenderer.invoke('playlist:export-course-report',{playlistId,format,text}),
+    courseSequence:(payload:import('../shared/course-import').SequenceRequest)=>ipcRenderer.invoke('playlist:sequence',payload),
     getPlaylists: () => ipcRenderer.invoke('playlist:get-all'),
     getPlaylistById: (id: string) => ipcRenderer.invoke('playlist:get-by-id', id),
     createPlaylist: (payload: { name: string; description?: string }) => ipcRenderer.invoke('playlist:create', payload),

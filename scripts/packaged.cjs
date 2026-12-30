@@ -25,6 +25,19 @@ async function main() {
     videoOrders: videos.map((v, i) => ({ videoId: v.id, order: 1 - i })),
   });
   assert.equal((await api('getPlaylistById', list.id)).videos[0].videoId, videos[1].id);
+  const transfer = path.join(root, 'playlist.json');
+  await session.electronApp.evaluate(({dialog}, filePath) => {
+    dialog.showSaveDialog = async () => ({filePath,canceled:false});
+    dialog.showOpenDialog = async () => ({filePaths:[filePath],canceled:false});
+  }, transfer);
+  assert((await api('exportPlaylist',list.id)).success);
+  const imported = await api('importPlaylist');
+  assert(imported.success);
+  const copy = await api('getPlaylistById',imported.playlistId);
+  assert.deepEqual(copy.videos.map(v=>v.videoId),[videos[1].id,videos[0].id]);
+  assert(!copy.courseState);
+  await api('deletePlaylist',imported.playlistId);
+  console.log('Independent playlist JSON round trip passed');
   await api('toggleFavorite', item.id);
   assert((await api('universalSearch', 'Lecture')).totalResults >= 2);
   await api('saveProgress', item.id, 42, 150);

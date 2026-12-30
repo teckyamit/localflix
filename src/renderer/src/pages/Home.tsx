@@ -95,6 +95,7 @@ function ScrollRow({ title, count, onViewAll, children }: ScrollRowProps) {
         </div>
         {onViewAll && (
           <button
+            data-sidebar-pinned
             onClick={onViewAll}
             className="text-xs font-bold text-red-500 hover:text-red-400 transition-colors flex items-center gap-0.5"
           >
@@ -104,6 +105,7 @@ function ScrollRow({ title, count, onViewAll, children }: ScrollRowProps) {
       </div>
 
       <div
+        data-media-strip
         ref={rowRef}
         className="flex gap-5 overflow-x-auto px-8 pb-5 scrollbar-none no-scrollbar cursor-grab active:cursor-grabbing"
       >
@@ -445,7 +447,7 @@ export default function Home() {
           </h2>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div data-sidebar-pinned className="flex items-center gap-4">
           <div className="relative w-72 md:w-96">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-app-text-muted" />
             <input

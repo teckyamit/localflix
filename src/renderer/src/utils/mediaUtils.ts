@@ -416,40 +416,6 @@ export function getSubjectColorTheme(subjectOrTitle?: string): SubjectTheme {
   };
 }
 
-export function parseCourseLessonInfo(rawTitle: string): { lessonNumber: number | null; displayTitle: string } {
-  if (!rawTitle) return { lessonNumber: null, displayTitle: 'Untitled Lesson' };
-
-  let fileName = rawTitle;
-  if (fileName.includes('/') || fileName.includes('\\')) {
-    const parts = fileName.split(/[/\\]/);
-    fileName = parts[parts.length - 1] || fileName;
-  }
-
-  // Remove extension if present
-  fileName = fileName.replace(/\.(mp4|mkv|avi|mov|webm|flv|mp3|m4a|wav)$/i, '');
-
-  let lessonNumber: number | null = null;
-  const prefixMatch = fileName.match(/^(?:lesson|ep|episode|class|lecture|module)?\s*(\d{1,4})\b/i);
-  if (prefixMatch) {
-    lessonNumber = parseInt(prefixMatch[1], 10);
-  }
-
-  let parsed = parseFileName(fileName).title;
-
-  if (lessonNumber !== null) {
-    parsed = parsed.replace(new RegExp(`^(?:lesson|ep|episode|class|lecture|module)?\\s*${lessonNumber}\\s*`, 'i'), '').trim();
-  }
-
-  if (!parsed) {
-    parsed = fileName;
-  }
-
-  return {
-    lessonNumber,
-    displayTitle: parsed
-  };
-}
-
 export function sortMediaItems<T extends MediaLike>(items: T[], sortOption: string, sortAsc: boolean = true): T[] {
   if (!items || items.length === 0) return [];
   const list = [...items];

@@ -1,3 +1,4 @@
+import { checkPreviewAction, realPreview } from './real-preview';
 import {catalogChanged} from './catalogRevision';
 import { BrowserWindow, ipcMain } from 'electron';
 import { IPC_CHANNELS } from '../shared/ipc-channels';
@@ -83,6 +84,8 @@ export function handle(channel: string, listener: Parameters<typeof ipcMain.hand
       event.senderFrame !== owner.webContents.mainFrame
     )
       throw new Error('Invalid LocalFlix window');
+    if (realPreview && channel === 'app:show-notification') return false;
+    if (realPreview) checkPreviewAction(channel, channel === 'workspace:documents' ? args[1] : args[0]);
     if (channel === IPC_CHANNELS.SAVE_PROGRESS||channel==='workspace:started'||channel==='workspace:time'||channel==='workspace:mark') {
       if (closing) return { success: false };
       const write=progressTail.then(()=>listener(event,...args)).then(result=>{catalogChanged();return result});

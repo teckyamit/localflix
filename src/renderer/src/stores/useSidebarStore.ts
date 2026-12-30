@@ -3,6 +3,9 @@ import { create } from 'zustand';
 export const SIDEBAR_STORAGE_KEY = 'localflix_sidebar_collapsed_v1';
 export const SIDEBAR_EXPANDED_WIDTH = 220;
 export const SIDEBAR_COLLAPSED_WIDTH = 72;
+export const SIDEBAR_ANIMATION_DURATION = 155;
+export const SIDEBAR_ANIMATION_EASING = 'cubic-bezier(0.2, 0, 0, 1)';
+export const SIDEBAR_PANEL_GAP = 8;
 export const SIDEBAR_AUTO_COLLAPSE_BREAKPOINT = 960;
 
 export function readSidebarCollapsed(): boolean {
@@ -23,7 +26,7 @@ function writeSidebarCollapsed(collapsed: boolean): void {
   }
 }
 
-function applySidebarDomState(collapsed: boolean): void {
+export function applySidebarDomState(collapsed: boolean): void {
   if (typeof document === 'undefined') return;
   document.documentElement.setAttribute('data-sidebar-collapsed', collapsed ? 'true' : 'false');
 }
@@ -47,7 +50,12 @@ export interface SidebarStoreState {
 }
 
 const initialCollapsed = readSidebarCollapsed();
-applySidebarDomState(initialCollapsed);
+applySidebarDomState(
+  resolveEffectiveCollapsed(
+    initialCollapsed,
+    typeof window !== 'undefined' && window.innerWidth <= SIDEBAR_AUTO_COLLAPSE_BREAKPOINT
+  )
+);
 
 /**
  * Single source of truth for global persistent sidebar collapse state.
@@ -60,7 +68,6 @@ export const useSidebarStore = create<SidebarStoreState>((set) => ({
   setSidebarCollapsed: (collapsed) => {
     const next = Boolean(collapsed);
     writeSidebarCollapsed(next);
-    applySidebarDomState(next);
     set({ isSidebarCollapsed: next });
   },
 
@@ -68,7 +75,6 @@ export const useSidebarStore = create<SidebarStoreState>((set) => ({
     set((state) => {
       const next = !state.isSidebarCollapsed;
       writeSidebarCollapsed(next);
-      applySidebarDomState(next);
       return { isSidebarCollapsed: next };
     });
   },

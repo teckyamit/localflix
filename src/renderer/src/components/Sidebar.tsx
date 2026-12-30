@@ -1,3 +1,7 @@
+import { useShallow } from 'zustand/react/shallow';
+import { useSidebarMotion } from '../hooks/useSidebarMotion';
+import {effectiveCourse} from '../utils/courseOrder';
+import {available} from '../stores/useMediaStore';
 import { StudyPlaylistControls } from '../components/StudyPlaylistControls';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
@@ -15,8 +19,10 @@ import { useToastStore } from '../stores/useToastStore';
 import { usePlayerStore } from '../stores/usePlayerStore';
 import { useAppearanceStore } from '../stores/useAppearanceStore';
 import {
-  getSidebarWidthPx,
   SIDEBAR_AUTO_COLLAPSE_BREAKPOINT,
+  SIDEBAR_COLLAPSED_WIDTH,
+  SIDEBAR_EXPANDED_WIDTH,
+  SIDEBAR_PANEL_GAP,
   resolveEffectiveCollapsed,
   useSidebarStore,
 } from '../stores/useSidebarStore';
@@ -50,9 +56,21 @@ export default function Sidebar() {
     togglePlaylistPin,
     togglePlaylistFavorite,
     exportPlaylist
-  } = useMediaStore();
+  } = useMediaStore(useShallow(state => ({
+    playlists: state.playlists,
+    fetchPlaylists: state.fetchPlaylists,
+    selectedPlaylistId: state.selectedPlaylistId,
+    setSelectedPlaylistId: state.setSelectedPlaylistId,
+    createPlaylist: state.createPlaylist,
+    renamePlaylist: state.renamePlaylist,
+    deletePlaylist: state.deletePlaylist,
+    duplicatePlaylist: state.duplicatePlaylist,
+    togglePlaylistPin: state.togglePlaylistPin,
+    togglePlaylistFavorite: state.togglePlaylistFavorite,
+    exportPlaylist: state.exportPlaylist,
+  })));
 
-  const { sidebarMode, sidebarShowText, sidebarShowPlaylists, sidebarShowStats, setSidebarMode } = useAppearanceStore();
+  const { animationsEnabled, sidebarMode, sidebarShowText, sidebarShowPlaylists, sidebarShowStats, setSidebarMode } = useAppearanceStore();
   const isSidebarCollapsed = useSidebarStore((state) => state.isSidebarCollapsed);
   const setSidebarCollapsed = useSidebarStore((state) => state.setSidebarCollapsed);
 
@@ -162,7 +180,7 @@ export default function Sidebar() {
     isNarrowWindow,
     sidebarMode === 'compact'
   );
-  const showLabels = !isCollapsed && sidebarShowText;
+  const sidebarRef = useSidebarMotion(isCollapsed, animationsEnabled, activeProfile?.id, location.pathname);
 
   // Close Quick Playlists and clear transient search whenever sidebar expands, profile changes, or route changes.
   useEffect(() => {
@@ -183,44 +201,8 @@ export default function Sidebar() {
     setPlaylistContextMenu(null);
   }, [location.pathname]);
 
-  const sidebarRef = useRef<HTMLElement>(null);
-  const previousLeft = useRef<number | null>(null);
-  const motion = useRef<Animation[]>([]);
-
-  // Commit the grid's final width once, then animate only the visual offset.
-  React.useLayoutEffect(() => {
-    const sidebar = sidebarRef.current;
-    const main = sidebar?.nextElementSibling;
-    if (!sidebar || !(main instanceof HTMLElement) || main.tagName !== 'MAIN') return;
-
-    motion.current.forEach(animation => animation.cancel());
-    motion.current = [];
-    const previous = previousLeft.current;
-    previousLeft.current = null;
-    if (previous === null || window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
-        sidebar.closest('[data-animations="false"]')) return;
-
-    const delta = previous - main.getBoundingClientRect().left;
-    if (Math.abs(delta) < 1) return;
-    const timing = { duration: 155, easing: 'cubic-bezier(0.2, 0, 0.2, 1)' };
-    motion.current.push(main.animate([
-      { translate: `${delta}px 0` }, { translate: '0px 0' }
-    ], timing));
-    if (delta < 0) {
-      motion.current.push(sidebar.animate([
-        { clipPath: `inset(0 ${-delta}px 0 0)` }, { clipPath: 'inset(0 0 0 0)' }
-      ], timing));
-    }
-  }, [isCollapsed]);
-
-  React.useLayoutEffect(() => () => {
-    motion.current.forEach(animation => animation.cancel());
-  }, []);
-
   const handleToggleSidebar = () => {
-    if (!isNarrowWindow) {
-      previousLeft.current = sidebarRef.current?.nextElementSibling?.getBoundingClientRect().left ?? null;
-    }
+    if (isNarrowWindow) return;
     const nextCollapsed = !isCollapsed;
     setSidebarCollapsed(nextCollapsed);
     if (!nextCollapsed && sidebarMode === 'compact') {
@@ -365,9 +347,14 @@ export default function Sidebar() {
         label: 'Play Playlist',
         icon: <Play className="w-3.5 h-3.5 fill-current" />,
         onClick: () => {
+          if(activeProfile?.kind==='study'){
+            const queue=effectiveCourse(playlist,useMediaStore.getState().mediaItems,activeProfile.id).filter(available);
+            if(queue.length)playVideo(queue[0],queue,{mode:'resume',studyPlaylistId:playlist.id});
+            return;
+          }
           if (playlist.videos && playlist.videos.length > 0) {
             const list = [...playlist.videos].sort((a, b) => a.order - b.order).map(pv => mapDbVideoToMediaItem(pv.video));
-            playVideo(list[0], list, { mode: 'resume', studyPlaylistId: activeProfile?.kind === 'study' ? playlist.id : undefined });
+            playVideo(list[0], list, { mode: 'resume', studyPlaylistId: undefined });
           }
         }
       },
@@ -433,7 +420,7 @@ export default function Sidebar() {
       ref={dropdownRef}
       role="menu"
       aria-label="Switch profile"
-      style={isCollapsed ? { left: '80px', bottom: '16px' } : undefined}
+      style={isCollapsed ? { left: SIDEBAR_COLLAPSED_WIDTH + SIDEBAR_PANEL_GAP, bottom: '16px' } : undefined}
       className={
         isCollapsed
           ? 'fixed w-56 bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl p-2 z-[60] animate-fade-in space-y-1'
@@ -453,7 +440,7 @@ export default function Sidebar() {
               role="menuitem"
               onClick={() => handleSelectProfile(p)}
               className={`w-full p-2.5 rounded-xl flex items-center justify-between text-left transition-colors ${
-                isActive ? 'bg-red-950/40 border border-red-800/50 text-white' : 'hover:bg-zinc-800 text-zinc-300 hover:text-white'
+                isActive ? 'bg-accent-subtle border border-accent/40 text-app-text' : 'hover:bg-zinc-800 text-zinc-300 hover:text-app-text'
               }`}
             >
               <div className="flex items-center gap-2.5 min-w-0">
@@ -473,7 +460,7 @@ export default function Sidebar() {
             setShowDropdown(false);
             setIsModalOpen(true);
           }}
-          className="w-full py-2 px-3 bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 transition-colors border border-zinc-700"
+          className="w-full py-2 px-3 bg-zinc-800 hover:bg-zinc-700 text-app-text text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 transition-colors border border-zinc-700"
         >
           <Settings className="w-3.5 h-3.5 text-red-500" />
           <span>Manage Profiles</span>
@@ -485,10 +472,13 @@ export default function Sidebar() {
   return (
     <aside
       ref={sidebarRef}
-      style={{ width: getSidebarWidthPx(isCollapsed) }}
       id="app-sidebar-nav"
       data-collapsed={isCollapsed ? 'true' : 'false'}
-      className="bg-app-surface border-r border-app-border flex flex-col h-full select-none relative shrink-0 overflow-x-hidden"
+      className="relative shrink-0 h-full select-none"
+      style={{
+        '--rail-width': SIDEBAR_COLLAPSED_WIDTH + 'px',
+        '--panel-width': SIDEBAR_EXPANDED_WIDTH + 'px',
+      } as React.CSSProperties}
     >
       {/* Hidden cover upload input */}
       <input
@@ -499,33 +489,29 @@ export default function Sidebar() {
         className="hidden"
       />
 
-      {/* Header: Hamburger toggle + Branding (wordmark hidden cleanly when collapsed) */}
-      <div
-        className={`h-20 flex items-center border-b border-app-border shrink-0 ${
-          isCollapsed ? 'justify-center px-0' : 'px-4 gap-2'
-        }`}
-      >
+      <div data-sidebar-panel className="absolute inset-y-0 left-0 flex flex-col bg-app-surface">
+      <div className="h-20 flex items-center border-b border-app-border shrink-0">
         <SidebarTooltip
-          label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          label={isNarrowWindow ? 'Widen window to expand' : isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           enabled={isCollapsed}
           className="relative flex justify-center shrink-0"
         >
           <button
             type="button"
             data-testid="sidebar-toggle"
+            aria-disabled={isNarrowWindow}
             aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-expanded={!isCollapsed}
             aria-controls="app-sidebar-nav"
             onClick={handleToggleSidebar}
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-            className="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center text-zinc-300 hover:text-white hover:bg-zinc-800/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="w-10 h-10 shrink-0 rounded-xl flex items-center justify-center text-zinc-300 hover:text-app-text hover:bg-zinc-800/70 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <Menu className="w-5 h-5" aria-hidden="true" />
           </button>
         </SidebarTooltip>
 
-        {!isCollapsed && (
-          <div className="flex items-center gap-2 min-w-0 overflow-hidden">
+          <div data-sidebar-label className="flex items-center gap-1.5 min-w-0 overflow-hidden">
             <div
               className={`p-1.5 rounded-lg flex items-center justify-center shrink-0 ${
                 isStudyProfile ? 'bg-emerald-600' : isKidsProfile ? 'bg-amber-500' : 'bg-accent'
@@ -539,7 +525,7 @@ export default function Sidebar() {
                 <Play className="fill-white text-white w-5 h-5" />
               )}
             </div>
-            <span className="font-extrabold text-xl tracking-tight text-white font-sans whitespace-nowrap truncate">
+            <span className="font-extrabold text-xl tracking-tight text-app-text font-sans whitespace-nowrap truncate">
               {isStudyProfile ? (
                 <>LOCAL<span className="text-emerald-500">STUDY</span></>
               ) : isKidsProfile ? (
@@ -549,35 +535,29 @@ export default function Sidebar() {
               )}
             </span>
           </div>
-        )}
       </div>
 
       {/* Navigation routes */}
       <div
-        className={`flex-1 overflow-y-auto overflow-x-hidden py-4 scrollbar-thin scrollbar-thumb-zinc-850 ${
-          isCollapsed ? 'px-2 space-y-1.5' : 'px-2.5 space-y-4'
-        }`}
+        data-sidebar-scroll
+        className="flex-1 overflow-y-auto overflow-x-hidden py-3 min-h-0"
       >
         {/* Primary App Navigation */}
-        <nav aria-label="Primary navigation" className={isCollapsed ? 'space-y-1.5 flex flex-col items-center' : 'space-y-1'}>
+        <nav aria-label="Primary navigation" className="space-y-1.5">
           {currentVideo && (
             <SidebarTooltip
               label="Now Playing"
               enabled={isCollapsed}
-              className={isCollapsed ? 'relative flex justify-center w-full' : 'relative block w-full'}
+              className="relative block w-full"
             >
               <button
                 type="button"
                 aria-label="Restore Full Media Player"
                 onClick={() => setPlayerMode('normal')}
-                className={
-                  isCollapsed
-                    ? 'w-11 h-11 flex items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 shadow-lg shadow-emerald-500/10 hover:bg-emerald-500/25 transition-all animate-pulse mb-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400'
-                    : 'w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-extrabold text-xs shadow-lg shadow-emerald-500/10 hover:bg-emerald-500/25 transition-all animate-pulse mb-2'
-                }
+                className="sidebar-link rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-extrabold text-xs hover:bg-emerald-500/25 transition-colors motion-safe:animate-pulse focus-visible:ring-2 focus-visible:ring-emerald-400"
               >
                 <Play className="w-4 h-4 fill-emerald-400 text-emerald-400 shrink-0" />
-                {showLabels && <span className="font-outfit uppercase tracking-wider truncate">Now Playing</span>}
+                {sidebarShowText && <span data-sidebar-label className="font-outfit uppercase tracking-wider truncate">Now Playing</span>}
               </button>
             </SidebarTooltip>
           )}
@@ -589,28 +569,21 @@ export default function Sidebar() {
                 key={key}
                 label={label}
                 enabled={isCollapsed}
-                className={isCollapsed ? 'relative flex justify-center w-full' : 'relative block w-full'}
+                className="relative block w-full"
               >
                 <NavLink
                   to={to}
                   data-tour={dataTour}
                   aria-label={isCollapsed ? label : undefined}
                   className={({ isActive }) =>
-                    isCollapsed
-                      ? `w-11 h-11 flex items-center justify-center rounded-xl transition-colors duration-150 group focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                          isActive
-                            ? collapsedActiveClass
-                            : 'text-zinc-400 hover:text-white hover:bg-zinc-900/60'
-                        }`
-                      : `w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-colors duration-150 group relative ${
-                          isActive
-                            ? 'bg-accent-subtle text-accent font-extrabold border-l-4 border-accent pl-3 rounded-l-none'
-                            : 'text-zinc-400 hover:text-white hover:bg-zinc-900/45 pl-4'
-                        }`
+                    'sidebar-link rounded-xl transition-colors duration-150 group focus-visible:ring-2 focus-visible:ring-accent ' +
+                    (isActive
+                      ? isCollapsed ? collapsedActiveClass : 'bg-accent-subtle text-accent font-extrabold sidebar-active rounded-l-none'
+                      : 'text-zinc-400 hover:text-app-text hover:bg-zinc-900/60')
                   }
                 >
                   <Icon className="w-[18px] h-[18px] shrink-0 transition-transform group-hover:scale-105" />
-                  {showLabels && <span className="text-xs font-semibold truncate">{label}</span>}
+                  {sidebarShowText && <span data-sidebar-label className="text-xs font-semibold truncate">{label}</span>}
                 </NavLink>
               </SidebarTooltip>
             ))}
@@ -618,7 +591,7 @@ export default function Sidebar() {
 
         {/* Compact Quick Playlists icon when collapsed (distinct from Playlists/Learning Paths route icon) */}
         {isCollapsed && sidebarShowPlaylists && (
-          <div className="flex flex-col items-center">
+          <div className="flex flex-col items-center sidebar-quick">
             <div className="w-8 my-1.5 border-t border-zinc-900/80" />
             <SidebarTooltip
               label="Quick Playlists"
@@ -643,7 +616,7 @@ export default function Sidebar() {
                 className={`w-11 h-11 flex items-center justify-center rounded-xl transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                   isQuickPlaylistsOpen
                     ? collapsedActiveClass
-                    : 'text-zinc-400 hover:text-white hover:bg-zinc-900/60'
+                    : 'text-zinc-400 hover:text-app-text hover:bg-zinc-900/60'
                 }`}
               >
                 <LibraryBig className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
@@ -653,8 +626,8 @@ export default function Sidebar() {
         )}
 
         {/* Separator & Collapsible MY PLAYLISTS section (hidden cleanly when collapsed) */}
-        {!isCollapsed && sidebarShowPlaylists && (
-          <>
+        {sidebarShowPlaylists && (
+          <div hidden={isCollapsed} className="mt-3 space-y-2 px-2">
             <div className="pt-2 border-t border-zinc-900/80" />
 
             <div className="space-y-2">
@@ -672,7 +645,7 @@ export default function Sidebar() {
                       e.stopPropagation();
                       setShowCreateModal(true);
                     }}
-                    className="p-1 text-zinc-500 hover:text-white transition-colors"
+                    className="w-7 h-7 grid place-items-center text-zinc-500 hover:text-app-text transition-colors"
                     title="Create Playlist"
                     aria-label="Create Playlist"
                   >
@@ -685,7 +658,7 @@ export default function Sidebar() {
                       e.stopPropagation();
                       handleToggleExpand();
                     }}
-                    className="p-1 text-zinc-500 hover:text-white transition-colors"
+                    className="w-7 h-7 grid place-items-center text-zinc-500 hover:text-app-text transition-colors"
                     title={isPlaylistsExpanded ? 'Collapse' : 'Expand'}
                     aria-label={isPlaylistsExpanded ? 'Collapse playlists' : 'Expand playlists'}
                   >
@@ -715,16 +688,25 @@ export default function Sidebar() {
                       return (
                         <div
                           key={playlist.id}
+                          role="button"
+                          tabIndex={0}
+                          title={playlist.name}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              handlePlaylistClick(playlist.id);
+                            }
+                          }}
                           draggable
                           onDragStart={() => handleDragStart(idx)}
                           onDragOver={handleDragOver}
                           onDrop={() => handleDrop(idx)}
                           onClick={() => handlePlaylistClick(playlist.id)}
                           onContextMenu={(e) => handlePlaylistContextMenu(e, playlist)}
-                          className={`w-full px-2.5 py-2 rounded-xl text-left flex items-center gap-3 transition-all duration-200 group border cursor-pointer ${
+                          className={`w-full px-2 py-2 rounded-xl text-left flex items-center gap-2 transition-colors group border cursor-pointer ${
                             isActive
                               ? 'bg-[#1a0508]/40 border-red-955/45 text-red-500 font-bold border-l-red-550 border-l-2'
-                              : 'hover:bg-zinc-900/60 text-zinc-400 hover:text-white border-transparent'
+                              : 'hover:bg-zinc-900/60 text-zinc-400 hover:text-app-text border-transparent'
                           } ${draggedIndex === idx ? 'opacity-35 border-red-655 bg-red-655/5' : ''}`}
                         >
                           {!isStudyProfile && (
@@ -732,8 +714,8 @@ export default function Sidebar() {
                           )}
 
                           <div className="flex-1 min-w-0 flex flex-col justify-center">
-                            <span title={playlist.name} className="text-xs font-bold truncate text-zinc-150 group-hover:text-white">{playlist.name}</span>
-                            <span className="text-[10px] text-zinc-555 mt-0.5 font-semibold">
+                            <span className="text-xs font-bold truncate text-zinc-150 group-hover:text-app-text">{playlist.name}</span>
+                            <span className="text-[10px] text-zinc-555 mt-0.5 font-semibold truncate">
                               {formatPlaylistSubtitle(playlist.videos, isStudyProfile)}
                             </span>
                           </div>
@@ -748,15 +730,9 @@ export default function Sidebar() {
                 </div>
               )}
             </div>
-          </>
+          </div>
         )}
       </div>
-
-      {/* Profile Popover Dropdown (portaled when collapsed so it never clips) */}
-      {showDropdown &&
-        (isCollapsed && typeof document !== 'undefined'
-          ? createPortal(profileDropdownContent, document.body)
-          : profileDropdownContent)}
 
       {/* User profile footer */}
       <div
@@ -777,9 +753,7 @@ export default function Sidebar() {
             setShowDropdown((prev) => !prev);
           }
         }}
-        className={`border-t border-zinc-900 bg-zinc-950/50 flex items-center cursor-pointer hover:bg-zinc-900/60 transition-colors group shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
-          isCollapsed ? 'justify-center p-3' : 'p-4 gap-3'
-        }`}
+        className="border-t border-zinc-900 bg-zinc-950/50 flex items-center gap-2 py-3 pr-3 cursor-pointer hover:bg-zinc-900/60 transition-colors group shrink-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
       >
         <SidebarTooltip
           label={activeProfile?.name || 'Switch Profile'}
@@ -790,11 +764,9 @@ export default function Sidebar() {
             {activeProfile?.avatar || '📚'}
           </div>
         </SidebarTooltip>
-        {!isCollapsed && (
-          <>
-            <div className="flex-1 min-w-0">
-              <p className="text-xs font-bold text-white truncate flex items-center gap-1.5">
-                {activeProfile?.name || 'Study'}
+            <div data-sidebar-label className="flex-1 min-w-0">
+              <p className="text-xs font-bold text-app-text truncate flex items-center gap-1.5">
+                <span className="truncate">{activeProfile?.name || 'Study'}</span>
                 {activeProfile?.isDefault && (
                   <span className="text-[9px] bg-red-950/80 border border-red-800/50 text-red-400 px-1.5 py-0.2 rounded font-extrabold uppercase">
                     Def
@@ -803,11 +775,11 @@ export default function Sidebar() {
               </p>
               <p className="text-[10px] text-zinc-550 truncate font-medium">Purpose Profile</p>
             </div>
-            <ChevronUp className={`w-4 h-4 text-zinc-500 transition-transform ${showDropdown ? 'rotate-180 text-white' : 'group-hover:text-white'}`} />
-          </>
-        )}
+            <ChevronUp data-sidebar-label className={`w-4 h-4 text-zinc-500 transition-transform ${showDropdown ? 'rotate-180 text-app-text' : 'group-hover:text-app-text'}`} />
       </div>
-
+      </div>
+      <div data-sidebar-edge aria-hidden className="absolute inset-y-0 border-r border-app-border pointer-events-none" />
+      {showDropdown && (isCollapsed ? createPortal(profileDropdownContent, document.body) : profileDropdownContent)}
       <ProfileManagementModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
@@ -817,7 +789,7 @@ export default function Sidebar() {
       {showCreateModal && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden p-6 space-y-4 shadow-2xl">
-            <h3 className="text-base font-bold text-white font-outfit">Create New Playlist</h3>
+            <h3 className="text-base font-bold text-app-text font-outfit">Create New Playlist</h3>
             <div className="space-y-3 text-xs">
               <div>
                 <label className="text-zinc-555 block mb-1 font-bold uppercase tracking-wider text-[9px]">Playlist Name</label>
@@ -826,7 +798,7 @@ export default function Sidebar() {
                   placeholder="e.g. Bollywood Favorites"
                   value={newPlaylistName}
                   onChange={(e) => setNewPlaylistName(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-850 rounded-xl px-4 py-2.5 text-white placeholder-zinc-650 focus:outline-none focus:border-red-600 font-semibold"
+                  className="w-full bg-zinc-950 border border-zinc-850 rounded-xl px-4 py-2.5 text-app-text placeholder-zinc-650 focus:outline-none focus:border-red-600 font-semibold"
                 />
               </div>
               <div>
@@ -842,7 +814,7 @@ export default function Sidebar() {
                       setNewPlaylistDesc('');
                     }
                   }}
-                  className="w-full bg-zinc-950 border border-zinc-850 rounded-xl px-4 py-2.5 text-white focus:outline-none focus:border-red-655 font-semibold text-xs"
+                  className="w-full bg-zinc-950 border border-zinc-850 rounded-xl px-4 py-2.5 text-app-text focus:outline-none focus:border-red-655 font-semibold text-xs"
                 >
                   <option value="regular">{isStudyProfile ? 'Manual (Add Lessons Manually)' : 'Regular (Add Movies Manually)'}</option>
                   <option value="RecentlyAdded">Smart: {profileConfig.labels.smartPlaylistAdded}</option>
@@ -857,7 +829,7 @@ export default function Sidebar() {
                   placeholder="e.g. My favorite sci-fi series files"
                   value={newPlaylistDesc}
                   onChange={(e) => setNewPlaylistDesc(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-850 rounded-xl px-4 py-2.5 text-white placeholder-zinc-650 focus:outline-none focus:border-red-600 resize-none h-20 font-semibold"
+                  className="w-full bg-zinc-950 border border-zinc-850 rounded-xl px-4 py-2.5 text-app-text placeholder-zinc-650 focus:outline-none focus:border-red-600 resize-none h-20 font-semibold"
                   disabled={smartType !== 'regular'}
                 />
               </div>
@@ -866,7 +838,7 @@ export default function Sidebar() {
               <button
                 type="button"
                 onClick={() => setShowCreateModal(false)}
-                className="px-4 py-2 bg-zinc-950 border border-zinc-850 hover:bg-zinc-900 text-zinc-400 hover:text-white rounded-xl transition-colors"
+                className="px-4 py-2 bg-zinc-950 border border-zinc-850 hover:bg-zinc-900 text-zinc-400 hover:text-app-text rounded-xl transition-colors"
               >
                 Cancel
               </button>
@@ -886,7 +858,7 @@ export default function Sidebar() {
       {showRenameModal && (
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden p-6 space-y-4 shadow-2xl">
-            <h3 className="text-base font-bold text-white font-outfit">Edit Playlist Details</h3>
+            <h3 className="text-base font-bold text-app-text font-outfit">Edit Playlist Details</h3>
             <StudyPlaylistControls id={showRenameModal} />
             <div className="space-y-3 text-xs">
               <div>
@@ -895,7 +867,7 @@ export default function Sidebar() {
                   type="text"
                   value={renameName}
                   onChange={(e) => setRenameName(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-850 rounded-xl px-4 py-2.5 text-white focus:outline-none focus:border-red-600 font-semibold"
+                  className="w-full bg-zinc-950 border border-zinc-850 rounded-xl px-4 py-2.5 text-app-text focus:outline-none focus:border-red-600 font-semibold"
                 />
               </div>
               <div>
@@ -903,7 +875,7 @@ export default function Sidebar() {
                 <textarea
                   value={renameDesc}
                   onChange={(e) => setRenameDesc(e.target.value)}
-                  className="w-full bg-zinc-950 border border-zinc-850 rounded-xl px-4 py-2.5 text-white focus:outline-none focus:border-red-600 resize-none h-20 font-semibold"
+                  className="w-full bg-zinc-950 border border-zinc-850 rounded-xl px-4 py-2.5 text-app-text focus:outline-none focus:border-red-600 resize-none h-20 font-semibold"
                 />
               </div>
             </div>
@@ -911,7 +883,7 @@ export default function Sidebar() {
               <button
                 type="button"
                 onClick={() => setShowRenameModal(null)}
-                className="px-4 py-2 bg-zinc-950 border border-zinc-850 text-zinc-400 hover:text-white rounded-xl transition-colors"
+                className="px-4 py-2 bg-zinc-950 border border-zinc-850 text-zinc-400 hover:text-app-text rounded-xl transition-colors"
               >
                 Cancel
               </button>

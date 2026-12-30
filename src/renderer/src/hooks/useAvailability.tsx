@@ -1,3 +1,4 @@
+import {effectiveCourse} from '../utils/courseOrder';
 import {activeScan,acceptsScan} from '../../../shared/scan-progress';
 import type {DetailedScanProgress} from '../../../shared/media-contracts';
 import {usePlayerStore} from '../stores/usePlayerStore';
@@ -48,13 +49,13 @@ export function AvailabilityProvider({ children }: { children: ReactNode }) {
     // Only follow a full Study playlist. Explicit subsets, shuffled and custom
     // queues keep their snapshots. Leave the playing element and clock alone.
     const unsubscribe=useMediaStore.subscribe((media,previous)=>{
-      if(media.playlists===previous.playlists)return;
+      if(media.playlists===previous.playlists&&media.mediaItems===previous.mediaItems)return;
       const player=usePlayerStore.getState();
       const {currentVideo,studyPlaylistId,shuffle}=player;
       if(!studyPlaylistId||!currentVideo||shuffle||currentVideo.profileId!==profile.id)return;
       const list=media.playlists.find(p=>p.id===studyPlaylistId);
-      if(!list?.videos)return;
-      const videoQueue=list.videos.map(v=>v.video).filter(v=>v.profileId===profile.id&&available(v));
+      if(!list)return;
+      const videoQueue=effectiveCourse(list,media.mediaItems,profile.id).filter(v=>v.profileId===profile.id&&available(v));
       const currentQueueIndex=videoQueue.findIndex(v=>v.id===currentVideo.id);
       if(currentQueueIndex<0)return;
       if(videoQueue.length===player.videoQueue.length&&videoQueue.every((v,i)=>v.id===player.videoQueue[i].id))return;

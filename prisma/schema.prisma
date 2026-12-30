@@ -83,6 +83,7 @@ model Video {
 }
 
 model Playlist {
+  courseState String?
   studySource StudySource?
   id          String          @id @default(uuid())
   profileId   String

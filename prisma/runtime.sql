@@ -59,6 +59,7 @@ CREATE TABLE "Video" (
 
 -- CreateTable
 CREATE TABLE "Playlist" (
+    "courseState" TEXT,
     "id" TEXT NOT NULL PRIMARY KEY,
     "profileId" TEXT NOT NULL,
     "name" TEXT NOT NULL,

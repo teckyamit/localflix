@@ -1,3 +1,7 @@
+import {defaultCourse,isSequence,sequence,effectiveCourse} from '../utils/courseOrder';
+import {byIds,lessonInfo} from '../../../shared/lecture-order';
+import {stateOf} from '../../../shared/course-import';
+import {useCourseEditor} from '../components/useCourseEditor';
 import { formatByteSize } from '../../../shared/format';
 import {StudyPlaylistControls} from '../components/StudyPlaylistControls';
 import {resumable} from '../../../shared/catalog';
@@ -16,7 +20,7 @@ import { useProfileConfig } from '../hooks/useProfileConfig';
 import { usePlayerStore } from '../stores/usePlayerStore';
 import { useToastStore } from '../stores/useToastStore';
 import ContextMenu, { ContextMenuItem } from '../components/ContextMenu';
-import { parseFileName, getSubjectColorTheme, parseCourseLessonInfo } from '../utils/mediaUtils';
+import { parseFileName, getSubjectColorTheme } from '../utils/mediaUtils';
 import { useLazyArtwork } from '../utils/artworkCache';
 import MediaArtwork from '../components/common/MediaArtwork';
 import EmptyState from '../components/common/EmptyState';
@@ -26,7 +30,7 @@ import FilterChip from '../components/common/FilterChip';
 import SearchBar from '../components/common/SearchBar';
 import { usePersistentSort } from '../hooks/usePersistentSort';
 
-type SortOption = 'custom' | 'order' | 'name' | 'date' | 'date_asc' | 'duration' | 'size' | 'watched' | 'progress';
+type SortOption = 'imported' | 'custom' | 'order' | 'name' | 'date' | 'date_asc' | 'duration' | 'size' | 'watched' | 'progress';
 type FilterStatus = 'all' | 'in_progress' | 'completed' | 'favorites' | 'not_started' | 'recent';
 
 // Genre Tag Styling Mapper
@@ -209,7 +213,7 @@ const PlaylistVideoRow = React.memo(function PlaylistVideoRow({
   const localThumbnail = artState.src;
 
   const parsed = parseFileName(video.title || video.fileName);
-  const courseInfo = useMemo(() => parseCourseLessonInfo(video.title || video.fileName), [video.title, video.fileName]);
+  const courseInfo = useMemo(() => lessonInfo(video.filePath || video.fileName || video.title), [video.filePath,video.fileName,video.title]);
   const displayTitle = isStudyProfile ? courseInfo.displayTitle : parsed.title;
   const lessonNumber = courseInfo.lessonNumber;
   const displayYear = parsed.year || video.year;
@@ -286,10 +290,12 @@ const PlaylistVideoRow = React.memo(function PlaylistVideoRow({
       onClick={onClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
+      data-course-row={isStudyProfile?video.id:undefined}
       draggable={sortOption === 'custom'}
       onDragStart={() => handleDragStart(idx)}
+      onDragEnd={() => handleDragStart(-1)}
       onDragOver={handleDragOver}
-      onDrop={() => handleDrop(idx)}
+      onDrop={(e) => {e.preventDefault();handleDrop(idx)}}
       className={`h-[90px] grid grid-cols-[70px_1fr_260px_100px_120px_150px] gap-4 items-center px-6 border-b transition-all duration-150 relative select-none cursor-pointer ${
         isSelected 
           ? isStudyProfile ? 'border-emerald-900/60 bg-emerald-950/20' : 'border-red-900/60 bg-[#161616]/70 shadow-sm shadow-red-950/5' 
@@ -325,7 +331,7 @@ const PlaylistVideoRow = React.memo(function PlaylistVideoRow({
       {/* Title / Badges / Tags */}
       <div className="min-w-0 flex flex-col justify-center select-text">
         <div className="flex items-center gap-2 truncate">
-          <h4 className="font-black text-sm text-zinc-100 truncate group-hover:text-white transition-colors tracking-tight">{displayTitle}</h4>
+          <h4 title={displayTitle} className="font-black text-sm text-zinc-100 truncate group-hover:text-white transition-colors tracking-tight">{displayTitle}</h4>
           {isStudyProfile && lessonNumber !== null && (
             <span className="text-[9px] font-black px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 uppercase tracking-wider shrink-0">
               Lesson {lessonNumber}
@@ -457,6 +463,7 @@ const PlaylistVideoRow = React.memo(function PlaylistVideoRow({
         </button>
 
         <button
+          aria-label={isStudyProfile?'Lesson actions':undefined}
           onClick={(e) => { e.stopPropagation(); onContextMenu(e); }}
           className="p-1.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-450 hover:text-white rounded-lg border border-zinc-850"
         >
@@ -512,19 +519,23 @@ export default function Playlists() {
 
 
   const [searchQuery, setSearchQuery] = useState('');
-  const activePlaylistId = selectedPlaylistId || 'default';
-  const { sortOption, setSortOption, sortAsc, setSortAsc } = usePersistentSort<SortOption>(
+  const selectedCourse=playlists.find(p=>p.id===selectedPlaylistId)??playlists[0];
+  const activePlaylistId = (isStudyProfile?selectedCourse?.id:selectedPlaylistId) || 'default';
+  const hasImport=useMemo(()=>!!stateOf(selectedCourse?.courseState).source,[selectedCourse?.courseState]);
+  const { sortOption:savedSort, setSortOption, sortAsc, setSortAsc } = usePersistentSort<SortOption>(
     `playlist-${activePlaylistId}`,
-    'custom',
+    isStudyProfile&&selectedCourse?defaultCourse(selectedCourse):'custom',
     true,
-    activeProfile
+    activeProfile,isStudyProfile
   );
+  const sortOption=savedSort==='imported'&&!hasImport?'order':savedSort;
 
   const sortSelectOptions: SelectOption<SortOption>[] = useMemo(() => {
     if (isStudyProfile) {
       return [
         { value: 'custom', label: 'Custom Order' },
         { value: 'order', label: 'Learning Order (Sequential)' },
+        ...(hasImport?[{value:'imported' as const,label:'Imported Course Order'}]:[]),
         { value: 'name', label: 'Alphabetical' },
         { value: 'date', label: 'Newest (Date Added)' },
         { value: 'date_asc', label: 'Oldest' },
@@ -544,7 +555,7 @@ export default function Playlists() {
       { value: 'watched', label: 'Recently Played' },
       { value: 'progress', label: 'Watch Progress' }
     ];
-  }, [isStudyProfile]);
+  }, [isStudyProfile,hasImport]);
   
   // Status filter state
   const [activeFilter, setActiveFilter] = useState<FilterStatus>('all');
@@ -589,14 +600,29 @@ export default function Playlists() {
     }
   }, [activePlaylist, selectedPlaylistId, setSelectedPlaylistId]);
 
+  const scoped=isStudyProfile&&isSequence(sortOption);
+  const editor=useCourseEditor(isStudyProfile?activePlaylist:null,mediaItems,sortOption,setSortOption,!!searchQuery||activeFilter!=='all');
+  const savedCourse=useMemo(()=>activePlaylist&&isStudyProfile&&isSequence(sortOption)
+    ?sequence(activePlaylist,editor.items,sortOption):[],[editor.items,isStudyProfile,activePlaylist,sortOption]);
+  const visibleCourse=useMemo(()=>sortOption==='custom'&&editor.draft&&!editor.stale?byIds(savedCourse,editor.draft.ids):savedCourse,[savedCourse,sortOption,editor.draft,editor.stale]);
+  useEffect(()=>{
+    if(!scoped||!activePlaylist||!activeProfile||activePlaylist.id!==selectedPlaylistId)return;
+    const player=usePlayerStore.getState();
+    if(player.studyPlaylistId!==activePlaylist.id||player.shuffle||!player.currentVideo)return;
+    const queue=savedCourse.filter(available);
+    const index=queue.findIndex(v=>v.id===player.currentVideo?.id);
+    if(index>=0&&queue.map(v=>v.id).join('|')!==player.videoQueue.map(v=>v.id).join('|'))
+      usePlayerStore.setState({videoQueue:queue,currentQueueIndex:index});
+  },[savedCourse,scoped,activePlaylist,activeProfile,selectedPlaylistId]);
   // Filter and sort videos inside active playlist
-  const playlistVideos = useMemo(() => {
+  const fullPlaylist = useMemo(() => {
     if (!activePlaylist) return [];
 
     const isSmart = !activePlaylist.studySource && activePlaylist.description?.startsWith('[Smart:');
     let rawList: { video: PlaylistVideoEntry; order: number }[] = [];
 
-    if (isSmart) {
+    if(scoped){rawList=visibleCourse.map((video,order)=>({video,order}));}
+    else if (isSmart) {
       const smartType = activePlaylist.description?.match(/\[Smart:([a-zA-Z]+)\]/)?.[1];
       let sourceVideos = [...mediaItems];
       
@@ -635,7 +661,7 @@ export default function Playlists() {
     }
 
     // 1. Map videos to raw details standard shape
-    let items: PlaylistVideoEntry[] = rawList.map((pv): PlaylistVideoEntry | null => {
+    const items: PlaylistVideoEntry[] = rawList.map((pv): PlaylistVideoEntry | null => {
       const dbVideo = pv.video;
       if (!dbVideo) return null;
       
@@ -686,26 +712,6 @@ export default function Playlists() {
       };
     }).filter((item): item is PlaylistVideoEntry => item !== null);
 
-    // 2. Filter by Search input query
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      items = items.filter((item) => 
-        item.title.toLowerCase().includes(q) || 
-        (item.genres && item.genres.toLowerCase().includes(q))
-      );
-    }
-
-    // 3. Filter by Active Filter status chip selection
-    if (activeFilter === 'completed') {
-      items=items.filter(v=>v.watchHistory?.completed);
-    } else if(activeFilter==='in_progress'){
-      items=items.filter(resumable);
-    } else if(activeFilter==='not_started'){
-      items=items.filter(v=>!v.watchHistory?.completed&&!v.watchHistory?.lastPosition);
-    } else if (activeFilter === 'favorites') {
-      items = items.filter((item) => Boolean(item.favorites));
-    }
-
     // 4. Sort by Option
     if (sortOption === 'name') {
       items.sort((a, b) => {
@@ -713,12 +719,6 @@ export default function Playlists() {
         const titleB = b.title || b.fileName || '';
         const res = titleA.localeCompare(titleB, undefined, { numeric: true, sensitivity: 'base' });
         return sortAsc ? res : -res;
-      });
-    } else if (sortOption === 'order') {
-      items.sort((a, b) => {
-        const numA = parseCourseLessonInfo(a.title || a.fileName).lessonNumber ?? a.order ?? 0;
-        const numB = parseCourseLessonInfo(b.title || b.fileName).lessonNumber ?? b.order ?? 0;
-        return sortAsc ? numA - numB : numB - numA;
       });
     } else if (sortOption === 'date') {
       items.sort((a, b) => {
@@ -754,7 +754,7 @@ export default function Playlists() {
 
         return sortAsc ? pctB - pctA : pctA - pctB;
       });
-    } else if (sortOption === 'custom') {
+    } else if (sortOption === 'custom'&&!isStudyProfile) {
       if (activeFilter === 'recent') {
         items.sort((a, b) => {
           const dateA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
@@ -767,7 +767,33 @@ export default function Playlists() {
     }
 
     return items;
-  }, [activePlaylist, searchQuery, sortOption, activeFilter, sortAsc, mediaItems]);
+  }, [activePlaylist, sortOption, activeFilter, sortAsc, mediaItems, scoped, visibleCourse,isStudyProfile]);
+  const playlistVideos = useMemo(()=>{
+    let items = fullPlaylist;
+    // 2. Filter by Search input query
+    if (searchQuery) {
+      const q = searchQuery.toLowerCase();
+      items = items.filter((item) =>
+        item.title.toLowerCase().includes(q) ||
+        (item.genres && item.genres.toLowerCase().includes(q))
+      );
+    }
+
+    // 3. Filter by Active Filter status chip selection
+    if (activeFilter === 'completed') {
+      items=items.filter(v=>v.watchHistory?.completed);
+    } else if(activeFilter==='in_progress'){
+      items=items.filter(resumable);
+    } else if(activeFilter==='not_started'){
+      items=items.filter(v=>!v.watchHistory?.completed&&!v.watchHistory?.lastPosition);
+    } else if (activeFilter === 'favorites') {
+      items = items.filter((item) => Boolean(item.favorites));
+    }
+
+    return items;
+  },[fullPlaylist, searchQuery, activeFilter]);
+  const coursePlayback = scoped?savedCourse:playlistVideos;
+  const courseCount = isStudyProfile ? editor.items.length : playlistVideos.length;
 
   // Playlist Navigation Debug Logging & dynamic window title updates
   useEffect(() => {
@@ -799,7 +825,7 @@ export default function Playlists() {
     let inProgress = 0;
     let notStarted = 0;
 
-    const rawVideos = activePlaylist?.videos || [];
+    const rawVideos = isStudyProfile ? editor.items.map(video => ({video})) : activePlaylist?.videos || [];
 
     for (const pv of rawVideos) {
       const v = pv.video as PlaylistVideoEntry | undefined;
@@ -835,11 +861,11 @@ export default function Playlists() {
       inProgress,
       notStarted
     };
-  }, [activePlaylist]);
+  }, [activePlaylist, editor.items, isStudyProfile]);
 
   // Learning Data-Driven Analytics for Active Playlist
   const learningAnalytics = useMemo(() => {
-    if (!activePlaylist || playlistVideos.length === 0) {
+    if (!activePlaylist || coursePlayback.length === 0) {
       return {
         lastStudied: null,
         currentNextLesson: null,
@@ -849,7 +875,7 @@ export default function Playlists() {
     }
 
     // 1. Last Studied Lesson
-    const studiedList = playlistVideos
+    const studiedList = coursePlayback
       .filter((v) => Boolean(v.watchHistory && v.watchHistory.lastPosition > 0))
       .sort((a, b) => {
         const timeA = a.watchHistory?.lastWatched ? new Date(a.watchHistory.lastWatched).getTime() : a.watchHistory?.lastPosition || 0;
@@ -862,22 +888,22 @@ export default function Playlists() {
     // 2. Current or Next Lesson Up
     let currentNextLesson: { item: PlaylistVideoEntry; status: 'In Progress' | 'Next Lesson' | 'Completed' } | null = null;
 
-    const inProgressItem=playlistVideos.find(v=>available(v)&&resumable(v));
+    const inProgressItem=(isStudyProfile?studiedList:coursePlayback).find(v=>available(v)&&resumable(v));
 
     if (inProgressItem) {
       currentNextLesson = { item: inProgressItem, status: 'In Progress' };
     } else {
-      const unwatchedItem=playlistVideos.find(v=>available(v)&&!v.watchHistory?.completed);
+      const unwatchedItem=coursePlayback.find(v=>available(v)&&!v.watchHistory?.completed);
       if (unwatchedItem) {
         currentNextLesson = { item: unwatchedItem, status: 'Next Lesson' };
-      } else if (playlistVideos.length > 0) {
-        currentNextLesson = { item: playlistVideos[playlistVideos.length - 1], status: 'Completed' };
+      } else if (coursePlayback.length > 0) {
+        currentNextLesson = { item: coursePlayback.filter(available).at(-1)??coursePlayback[0], status: 'Completed' };
       }
     }
 
     // 3. Exact Remaining Learning Duration (seconds)
     let remainingDuration = 0;
-    playlistVideos.forEach((v) => {
+    coursePlayback.forEach((v) => {
       const pos = v.watchHistory?.lastPosition || 0;
       const dur = v.duration || v.watchHistory?.duration || 0;
       const isDone = v.watchHistory?.completed;
@@ -887,7 +913,7 @@ export default function Playlists() {
     });
 
     // 4. Real completion percentage
-    const completionPercent = Math.round((playlistStats.completed / playlistVideos.length) * 100);
+    const completionPercent = Math.round((playlistStats.completed / coursePlayback.length) * 100);
 
     return {
       lastStudied,
@@ -895,7 +921,7 @@ export default function Playlists() {
       remainingDuration,
       completionPercent,
     };
-  }, [activePlaylist, playlistVideos, playlistStats.completed]);
+  }, [activePlaylist, coursePlayback, playlistStats.completed,isStudyProfile]);
 
   const handleCreate = async () => {
     if (!newPlaylistName.trim()) return;
@@ -938,8 +964,10 @@ export default function Playlists() {
   };
 
   // Drag & Drop order persistence handlers
+  const drag = useRef<{ id: string; expected: string } | null>(null);
   const handleDragStart = (index: number) => {
-    setDraggedIndex(index);
+    drag.current = isStudyProfile && index >= 0 ? { id: playlistVideos[index].id, expected: editor.expected } : null;
+    setDraggedIndex(index < 0 ? null : index);
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -947,6 +975,12 @@ export default function Playlists() {
   };
 
   const handleDrop = async (targetIndex: number) => {
+    if(isStudyProfile){
+      if (editor.canDrag && drag.current && draggedIndex !== targetIndex && drag.current.expected === editor.expected)
+        editor.move(drag.current.id, targetIndex + 1);
+      drag.current = null;
+      setDraggedIndex(null);return;
+    }
     if (draggedIndex === null || draggedIndex === targetIndex || !activePlaylist || !activePlaylist.videos) return;
 
     const reorderedVideos = [...activePlaylist.videos].sort((a, b) => a.order - b.order);
@@ -985,17 +1019,17 @@ export default function Playlists() {
     await fetchPlaylists();
   };
 
-  const studyQueueId=isStudyProfile && sortOption==='custom' && sortAsc && !searchQuery && activePlaylist?.videos?.length===playlistVideos.length ? activePlaylist?.id : undefined;
+  const studyQueueId=scoped?activePlaylist?.id:undefined;
   const handlePlaylistPlayAll = () => {
     if (!activePlaylist || !playlistVideos.length) return;
-    const queue = playlistVideos.map(mapDbVideoToMediaItem).filter(available);
+    const queue = coursePlayback.map(mapDbVideoToMediaItem).filter(available);
     if(!queue.length)return;
     playVideo(queue[0], queue,{mode:'resume',studyPlaylistId:studyQueueId});
   };
 
   const handlePlaylistShuffle = () => {
     if (!activePlaylist || !playlistVideos.length) return;
-    const queue = playlistVideos.map(mapDbVideoToMediaItem).filter(available);
+    const queue = coursePlayback.map(mapDbVideoToMediaItem).filter(available);
     if(!queue.length)return;
     
     const shuffled = [...queue];
@@ -1038,13 +1072,19 @@ export default function Playlists() {
     const { playlist } = playlistContextMenu;
 
     return [
+      ...editor.menu,
       {
         label: 'Play Playlist',
         icon: <Play className="w-3.5 h-3.5 fill-current" />,
         onClick: () => {
+          if(activeProfile?.kind==='study'){
+            const queue=effectiveCourse(playlist,mediaItems,activeProfile.id).filter(available);
+            if(queue.length)playVideo(queue[0],queue,{mode:'resume',studyPlaylistId:playlist.id});
+            return;
+          }
           if (playlist.videos && playlist.videos.length > 0) {
             const list = [...playlist.videos].sort((a,b) => a.order - b.order).map(pv => mapDbVideoToMediaItem(pv.video));
-            playVideo(list[0], list,{mode:'resume',studyPlaylistId:activeProfile?.kind==='study'?playlist.id:undefined});
+            playVideo(list[0], list,{mode:'resume',studyPlaylistId:undefined});
           }
         }
       },
@@ -1099,7 +1139,8 @@ export default function Playlists() {
 
   const handleRowPlay = (video: PlaylistVideoEntry, resume: boolean) => {
     const mapped = mapDbVideoToMediaItem(video);
-    const mappedQueue = playlistVideos.map(mapDbVideoToMediaItem);
+    const mappedQueue = coursePlayback.map(mapDbVideoToMediaItem);
+    if(isStudyProfile&&!available(mapped)){addToast('This lesson is unavailable.','warning');return}
     playVideo(mapped, mappedQueue, { mode: resume ? 'resume' : 'beginning',studyPlaylistId:studyQueueId });
   };
 
@@ -1136,11 +1177,11 @@ export default function Playlists() {
         icon: <Info className="w-3.5 h-3.5 text-zinc-400" />,
         onClick: () => setInspectVideo(video)
       },
-      {
+      ...(isStudyProfile?editor.rowMenu(video.id):[      {
         label: 'Pin Video to Top',
         icon: <Pin className="w-3.5 h-3.5 text-zinc-400" />,
         onClick: () => pinVideoToTop(video.id)
-      },
+      },]),
       {
         label: 'Open File Location',
         icon: <Folder className="w-3.5 h-3.5 text-zinc-400" />,
@@ -1216,7 +1257,7 @@ export default function Playlists() {
         className="hidden"
       />
       {/* FULL-WIDTH PLAYLIST WORKSPACE */}
-      <main className="flex-grow flex flex-col bg-app-bg min-h-0 overflow-y-auto pb-28 select-none">
+      <main data-study-table={isStudyProfile && activePlaylist ? true : undefined} className="flex-grow flex flex-col bg-app-bg min-h-0 overflow-y-auto pb-28 select-none">
         {activePlaylist ? (
           <div className="flex-grow flex flex-col">
             
@@ -1287,7 +1328,7 @@ export default function Playlists() {
                   <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
                     <span className="flex items-center gap-1.5 bg-zinc-900/80 border border-zinc-850 px-2.5 py-1 rounded-xl text-zinc-300">
                       <GraduationCap className="w-3.5 h-3.5 text-emerald-400" />
-                      <strong className="text-white font-bold">{playlistVideos.length}</strong> {profileConfig.labels.itemUnit}
+                      <strong className="text-white font-bold">{courseCount}</strong> {profileConfig.labels.itemUnit}
                     </span>
 
                     <span className="flex items-center gap-1.5 bg-zinc-900/80 border border-zinc-850 px-2.5 py-1 rounded-xl text-zinc-300">
@@ -1318,7 +1359,7 @@ export default function Playlists() {
                     <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
                       <MetricCard
                         title={profileConfig.labels.itemUnit}
-                        value={playlistVideos.length}
+                        value={courseCount}
                         icon={isStudyProfile ? GraduationCap : LayoutGrid}
                         variant={isStudyProfile ? 'emerald' : 'accent'}
                       />
@@ -1357,13 +1398,13 @@ export default function Playlists() {
                         <div className="flex items-center justify-between text-xs font-extrabold">
                           <span className="text-app-text-muted uppercase text-[9px] tracking-widest">Overall Course Completion</span>
                           <span className="text-emerald-400">
-                            {Math.round((playlistStats.completed / (playlistVideos.length || 1)) * 100)}% Completed
+                            {Math.round((playlistStats.completed / (courseCount || 1)) * 100)}% Completed
                           </span>
                         </div>
                         <div className="w-full bg-zinc-950 rounded-full h-2 overflow-hidden border border-zinc-850">
                           <div 
                             className="h-full rounded-full transition-all duration-500 bg-emerald-500"
-                            style={{ width: `${Math.round((playlistStats.completed / (playlistVideos.length || 1)) * 100)}%` }}
+                            style={{ width: `${Math.round((playlistStats.completed / (courseCount || 1)) * 100)}%` }}
                           />
                         </div>
                       </div>
@@ -1378,7 +1419,7 @@ export default function Playlists() {
                         onClick={() => {
                           if (isStudyProfile && learningAnalytics.currentNextLesson?.item) {
                             const mapped = mapDbVideoToMediaItem(learningAnalytics.currentNextLesson.item);
-                            const queue = playlistVideos.map(mapDbVideoToMediaItem).filter(available);
+                            const queue = coursePlayback.map(mapDbVideoToMediaItem).filter(available);
     if(!queue.length)return;
                             playVideo(mapped, queue, { mode: 'resume',studyPlaylistId:studyQueueId });
                           } else {
@@ -1456,7 +1497,7 @@ export default function Playlists() {
             </div>
 
             {/* Filter chips / search row */}
-            <div className="px-8 py-4 border-t border-b border-zinc-900/60 bg-[#0B0B0B] flex flex-col md:flex-row items-center gap-4 shrink-0 justify-between">
+            <div data-course-filters className="px-8 py-4 border-t border-b border-zinc-900/60 bg-[#0B0B0B] flex flex-col md:flex-row items-center gap-4 shrink-0 justify-between">
               {/* Filter chips */}
               <div className="flex flex-wrap items-center gap-1.5">
                 {(['all', 'in_progress', 'completed', 'favorites', 'not_started', 'recent'] as FilterStatus[]).map((statusKey) => {
@@ -1467,7 +1508,7 @@ export default function Playlists() {
                   
                   if (statusKey === 'all') {
                     labelText = 'All';
-                    countVal = playlistVideos.length;
+                    countVal = courseCount;
                   } else if (statusKey === 'in_progress') {
                     labelText = isStudyProfile ? 'Continue Learning' : 'Resume';
                     countVal = playlistStats.inProgress;
@@ -1517,15 +1558,17 @@ export default function Playlists() {
                 <CustomSelect<SortOption>
                   options={sortSelectOptions}
                   value={sortOption}
+                  disabled={!!editor.draft}
                   onChange={(val) => setSortOption(val)}
                   align="right"
                   ariaLabel="Sort playlist items"
                 />
 
                 <button
+                  disabled={scoped}
                   onClick={() => setSortAsc(prev => !prev)}
                   className="p-2 bg-[#121212] hover:bg-zinc-800 border border-zinc-850 text-zinc-400 hover:text-white rounded-xl transition-all"
-                  title="Toggle Sort Direction"
+                  title={scoped?'Course sequences keep their saved direction':'Toggle Sort Direction'}
                 >
                   <ArrowUpDown className="w-3.5 h-3.5" />
                 </button>
@@ -1533,8 +1576,9 @@ export default function Playlists() {
 
             </div>
 
+            {editor.draft&&<div className="sticky top-0 z-30 px-8 bg-zinc-950">{editor.controls}</div>}
             {/* Media Table Headers */}
-            <div className="grid grid-cols-[70px_1fr_260px_100px_120px_150px] gap-4 px-6 py-2.5 border-b border-zinc-900/60 text-[10px] font-black uppercase text-zinc-550 tracking-widest bg-[#0C0C0C]/40 shrink-0">
+            <div data-course-heading className="grid grid-cols-[70px_1fr_260px_100px_120px_150px] gap-4 px-6 py-2.5 border-b border-zinc-900/60 text-[10px] font-black uppercase text-zinc-550 tracking-widest bg-[#0C0C0C]/40 shrink-0">
               <div className="flex items-center gap-2">
                 <span>#</span>
               </div>
@@ -1562,7 +1606,7 @@ export default function Playlists() {
                     video={video}
                     idx={idx}
                     draggedIndex={draggedIndex}
-                    sortOption={sortOption}
+                    sortOption={isStudyProfile&&sortOption==='custom'&&!editor.canDrag?'order':sortOption}
                     isStudyProfile={isStudyProfile}
                     handleDragStart={handleDragStart}
                     handleDragOver={handleDragOver}
@@ -1750,7 +1794,8 @@ export default function Playlists() {
         <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-zinc-900 border border-zinc-805 rounded-2xl overflow-hidden p-6 space-y-4 shadow-2xl">
             <h3 className="text-base font-bold text-white font-outfit">Edit Playlist Details</h3>
-            <StudyPlaylistControls id={showRenameModal} onReset={()=>{setSortOption('custom');setSortAsc(true)}}/>
+            {isStudyProfile&&<button type="button" className="text-xs text-emerald-400" onClick={()=>{if(editor.start())setShowRenameModal(null)}}>Edit Custom Order</button>}
+            <StudyPlaylistControls id={showRenameModal} onReset={()=>{setSortOption('order');setSortAsc(true)}}/>
             <div className="space-y-3 text-xs">
               <div>
                 <label className="text-zinc-555 block mb-1 font-bold uppercase tracking-wider text-[9px]">Playlist Name</label>
@@ -1788,6 +1833,7 @@ export default function Playlists() {
         </div>
       )}
 
+      {editor.dialog(fullPlaylist)}
       {/* Detail Inspector Modal */}
       {inspectVideo && (
         <DetailModal

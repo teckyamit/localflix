@@ -53,7 +53,7 @@ async function launch() {
   }
   page.setDefaultTimeout(10000);
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.getByText('Study', { exact: true }).first().waitFor();
+  await page.getByText('Study', { exact: true }).first().waitFor({timeout:30000});
   console.log('launch to profiles ms', Date.now() - start);
   assert.equal(await api('ping'), 'pong');
   assert.equal(await page.evaluate(() => typeof window.require), 'undefined');

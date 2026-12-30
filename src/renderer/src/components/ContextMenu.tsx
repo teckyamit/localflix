@@ -44,7 +44,7 @@ export default function ContextMenu({ x, y, items, onClose }: ContextMenuProps) 
     <div
       ref={menuRef}
       data-context-menu="true"
-      style={{ top: `${adjustedY}px`, left: `${adjustedX}px` }}
+      style={items.length>10 && !items.some(item=>item.subMenu)?{maxHeight:'min(80vh, 520px)',overflowY:'auto',width:245,left:Math.max(6,Math.min(x,screenW-252)),top:Math.max(6,Math.min(y,screenH-Math.min(screenH*.8,520)-8))}:{top:adjustedY,left:adjustedX}}
       className="fixed z-50 w-52 bg-app-dropdown border border-app-border rounded-xl shadow-xl py-1 text-app-text font-sans text-xs select-none"
     >
       {items.map((item, idx) => (

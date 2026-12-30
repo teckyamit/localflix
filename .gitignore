@@ -148,3 +148,10 @@ node_modules/.cache/
 *.m4b
 *.mp2
 *.3g2
+
+# Private local QA with personal course and playback evidence
+/YOUTUBE_IMPORT_MATCHING_AND_APPROVAL_REPORT.md
+/scripts/real-playback-check.cjs
+# Release documentation is source, unlike generated output
+!docs/release/
+!docs/release/*.md

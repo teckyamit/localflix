@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { GraduationCap, ListMusic, MoreVertical, Plus, Search, X } from 'lucide-react';
+import { SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_PANEL_GAP } from '../../stores/useSidebarStore';
 import type { Playlist } from '../../stores/useMediaStore';
 import { PlaylistCoverCollage } from '../../pages/Playlists';
 import { formatPlaylistSubtitle, getSubjectColorTheme } from '../../utils/mediaUtils';
@@ -11,7 +12,7 @@ export const QUICK_PLAYLISTS_MAX_HEIGHT_RATIO = 0.72;
 export const QUICK_PLAYLISTS_MIN_HEIGHT = 200;
 export const QUICK_PLAYLISTS_SEARCH_THRESHOLD = 5;
 
-const PANEL_GAP_PX = 8;
+const PANEL_GAP_PX = SIDEBAR_PANEL_GAP;
 const VIEWPORT_MARGIN_PX = 8;
 const HEADER_CLEARANCE_PX = 80;
 const BASE_PANEL_CHROME_HEIGHT = 128;
@@ -183,7 +184,7 @@ export default function QuickPlaylistsPanel({
   const panelRef = useRef<HTMLDivElement>(null);
   const [layout, setLayout] = useState<QuickPlaylistsLayout>({
     top: HEADER_CLEARANCE_PX,
-    left: 80,
+    left: SIDEBAR_COLLAPSED_WIDTH + PANEL_GAP_PX,
     width: QUICK_PLAYLISTS_WIDTH,
     maxHeight: 500,
   });
@@ -197,7 +198,7 @@ export default function QuickPlaylistsPanel({
   const recomputeLayout = useCallback(() => {
     if (typeof window === 'undefined' || !anchorRef.current) return;
     const btnRect = anchorRef.current.getBoundingClientRect();
-    // Anchor horizontally to the collapsed sidebar rail edge (matching profile popover at left: 80px)
+    // Anchor horizontally to the collapsed sidebar rail edge (shared with the profile menu)
     const railRect = anchorRef.current.closest('#app-sidebar-nav')?.getBoundingClientRect();
     const anchorRect = {
       top: btnRect.top,
@@ -251,7 +252,7 @@ export default function QuickPlaylistsPanel({
     ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
     : isKidsProfile
       ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-      : 'bg-accent-subtle border-accent/40 text-white';
+      : 'bg-accent-subtle border-accent/40 text-app-text';
 
   const footerAccentClass = isStudyProfile
     ? 'text-emerald-400 hover:bg-emerald-500/10'
@@ -293,7 +294,7 @@ export default function QuickPlaylistsPanel({
             onClick={onCreatePlaylist}
             title="Create Playlist"
             aria-label="Create Playlist"
-            className={`w-7 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-zinc-800/70 transition-colors focus:outline-none focus-visible:ring-2 ${focusRingClass}`}
+            className={`w-7 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-app-text hover:bg-zinc-800/70 transition-colors focus:outline-none focus-visible:ring-2 ${focusRingClass}`}
           >
             <Plus className="w-4 h-4 stroke-[2.5]" aria-hidden="true" />
           </button>
@@ -303,7 +304,7 @@ export default function QuickPlaylistsPanel({
             onClick={() => onClose(true)}
             title="Close Quick Playlists"
             aria-label="Close Quick Playlists"
-            className={`w-7 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-zinc-800/70 transition-colors focus:outline-none focus-visible:ring-2 ${focusRingClass}`}
+            className={`w-7 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-app-text hover:bg-zinc-800/70 transition-colors focus:outline-none focus-visible:ring-2 ${focusRingClass}`}
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -332,7 +333,7 @@ export default function QuickPlaylistsPanel({
                 type="button"
                 aria-label="Clear playlist search"
                 onClick={() => onSearchChange('')}
-                className="w-5 h-5 rounded flex items-center justify-center text-zinc-500 hover:text-white absolute right-1.5 transition-colors"
+                className="w-5 h-5 rounded flex items-center justify-center text-zinc-500 hover:text-app-text absolute right-1.5 transition-colors"
               >
                 <X className="w-3 h-3" aria-hidden="true" />
               </button>
@@ -362,7 +363,7 @@ export default function QuickPlaylistsPanel({
               className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-colors focus:outline-none focus-visible:ring-2 ${focusRingClass} ${
                 isStudyProfile
                   ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
-                  : 'bg-accent-subtle border-accent/40 text-white hover:bg-accent'
+                  : 'bg-accent-subtle border-accent/40 text-app-text hover:bg-accent'
               }`}
             >
               Create Playlist
@@ -374,7 +375,7 @@ export default function QuickPlaylistsPanel({
             <button
               type="button"
               onClick={() => onSearchChange('')}
-              className="text-[11px] font-semibold text-zinc-300 hover:text-white underline underline-offset-2"
+              className="text-[11px] font-semibold text-zinc-300 hover:text-app-text underline underline-offset-2"
             >
               Clear search
             </button>
@@ -395,7 +396,7 @@ export default function QuickPlaylistsPanel({
                 className={`group flex items-center gap-1 rounded-xl border transition-colors ${
                   isActive
                     ? accentBorderClass
-                    : 'border-transparent hover:bg-zinc-900/70 text-zinc-300 hover:text-white'
+                    : 'border-transparent hover:bg-zinc-900/70 text-zinc-300 hover:text-app-text'
                 }`}
               >
                 <button
@@ -444,7 +445,7 @@ export default function QuickPlaylistsPanel({
                   aria-label={`Playlist options for ${playlist.name}`}
                   title="Playlist options"
                   onClick={(e) => onOpenContextMenu(e, playlist)}
-                  className={`w-7 h-7 mr-1 shrink-0 rounded-lg flex items-center justify-center text-zinc-500 hover:text-white hover:bg-zinc-800/80 opacity-80 group-hover:opacity-100 focus-visible:opacity-100 transition-colors focus:outline-none focus-visible:ring-2 ${focusRingClass}`}
+                  className={`w-7 h-7 mr-1 shrink-0 rounded-lg flex items-center justify-center text-zinc-500 hover:text-app-text hover:bg-zinc-800/80 opacity-80 group-hover:opacity-100 focus-visible:opacity-100 transition-colors focus:outline-none focus-visible:ring-2 ${focusRingClass}`}
                 >
                   <MoreVertical className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>

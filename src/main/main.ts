@@ -1,3 +1,4 @@
+import { realPreview } from './real-preview';
 import {studyPlaylists} from './services/study-source';
 import { app, BrowserWindow, dialog, protocol, net, Tray, Menu, session, shell, Notification, screen } from 'electron';
 import { prisma, initializeAndVerifyDatabaseSchema } from './db';
@@ -359,6 +360,7 @@ else app.on('second-instance',()=>{
 });
 
 if(primary)app.whenReady().then(async () => {
+  if (realPreview) session.defaultSession.on('will-download', event => event.preventDefault());
   session.defaultSession.setPermissionRequestHandler((_contents,permission,callback)=>callback(permission==='fullscreen'||permission==='mediaKeySystem'));
   session.defaultSession.setPermissionCheckHandler((_contents,permission)=>permission==='fullscreen');
   console.info('==================================================');
@@ -379,7 +381,7 @@ if(primary)app.whenReady().then(async () => {
   }
 
   await initializeAndVerifyDatabaseSchema();
-  await studyPlaylists.reconcile().catch(error=>console.warn('Study startup sync deferred',error));
+  if (!realPreview) await studyPlaylists.reconcile().catch(error=>console.warn('Study startup sync deferred',error));
   await profileRepository.ensureDefaultProfiles();
 
   await profileRepository.getActive();
@@ -531,7 +533,7 @@ if(primary)app.whenReady().then(async () => {
 
   await createWindow();
   createTray();
-  void watcherService.restore().catch(error=>console.warn('Watcher startup failed',error));
+  if (!realPreview) void watcherService.restore().catch(error=>console.warn('Watcher startup failed',error));
   void thumbnailService.generateAllThumbnailsInBackground();
   app.on('activate',()=>{
     if(BrowserWindow.getAllWindows().length===0)void createWindow().catch(startupError);

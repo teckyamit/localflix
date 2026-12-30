@@ -30,6 +30,33 @@ function check(name: string) {
 }
 
 describe('SQLite release upgrades', () => {
+  it('upgrades v2 only after backing up the original schema and relationships', () => {
+    const f = file(),
+      db = new DatabaseSync(f);
+    db.exec(
+      readFileSync(schema, 'utf8').replace(/\s*"courseState" TEXT,/, '') +
+        '\nPRAGMA user_version=2;'
+    );
+    seed(db);
+    db.close();
+    initializeStorage(f, schema);
+    const dir = path.join(path.dirname(f), 'backups'),
+      original = path.join(dir, readdirSync(dir)[0]);
+    for (const name of [original, f]) {
+      check(name);
+      const copy = new DatabaseSync(name, { readOnly: true });
+      expect(copy.prepare('PRAGMA user_version').get()?.user_version).toBe(
+        name === original ? 2 : 3
+      );
+      expect(
+        copy
+          .prepare('PRAGMA table_info(Playlist)')
+          .all()
+          .some((r) => r.name === 'courseState')
+      ).toBe(name === f);
+      copy.close();
+    }
+  });
   it('creates empty schema, reopens and preserves profile, playlist, preferences and history', () => {
     const f = file();
     initializeStorage(f, schema);
@@ -110,7 +137,7 @@ describe('SQLite release upgrades', () => {
     expect(() => initializeStorage(f, 'package.json')).toThrow();
     initializeStorage(f, schema);
     const db = new DatabaseSync(f);
-    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(2);
+    expect(db.prepare('PRAGMA user_version').get()?.user_version).toBe(3);
     db.close();
   });
   it('rejects a non-library restore without overwriting the existing library', () => {

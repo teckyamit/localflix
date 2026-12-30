@@ -49,6 +49,7 @@ export interface MediaItem {
 export interface LibraryTag { id: string; name: string; videos?: { videoId: string }[] }
 
 export interface Playlist {
+  courseState?:string|null;
   studySource?:{folderId:string;manualOrder:boolean;autoSync:boolean}|null;
   id: string;
   name: string;
@@ -212,6 +213,9 @@ interface ElectronApi {
   duplicatePlaylist: (id: string) => Promise<unknown>;
   togglePlaylistPin: (id: string) => Promise<unknown>;
   togglePlaylistFavorite: (id: string) => Promise<unknown>;
+  exportCourseReport:(playlistId:string,format:'csv'|'json',text:string)=>Promise<boolean>;
+  openCourseVideo:(playlistId:string,youtube:string)=>Promise<void>;
+  courseSequence:(payload:import('../../../shared/course-import').SequenceRequest)=>Promise<string|null>;
   updatePlaylistOrder: (payload: { playlistId: string; videoOrders: { videoId: string; order: number }[] }) => Promise<unknown>;
   exportPlaylist: (id: string) => Promise<{ success: boolean; error?: string; canceled?: boolean }>;
   importPlaylist: () => Promise<{ success: boolean; playlistId?: string; error?: string; canceled?: boolean }>;
