@@ -679,7 +679,7 @@ export default function FeatureCenter() {
               </div>
               <div className="p-3 rounded-xl bg-white/[0.02] border border-white/5">
                 <span className="text-zinc-500 text-[10px] block">Prisma / SQLite</span>
-                <span className="text-white font-bold">6.1.0</span>
+                <span className="text-white font-bold">{APP_VERSION_INFO.prismaVersion}</span>
               </div>
             </div>
 

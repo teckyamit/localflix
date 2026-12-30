@@ -28,12 +28,13 @@ export interface KnownIssueItem {
 export const APP_VERSION_INFO = {
   version: '1.2.0',
   releaseName: 'LocalFlix 1.2.0 – Production Release Candidate',
-  buildNumber: '2026.12.28.1',
-  releaseDate: '2026-12-28',
-  electronVersion: '45.8.2',
-  nodeVersion: '22.14.0',
+  buildNumber: '2026.12.30.1',
+  releaseDate: '2026-12-30',
+  electronVersion: '45.8.3',
+  nodeVersion: '24.24.0',
   reactVersion: '18.3.1',
-  databaseEngine: 'SQLite / Prisma ORM 6.1.0',
+  databaseEngine: 'SQLite / Prisma ORM 6.19.3',
+  prismaVersion: '6.19.3',
   license: 'MIT License',
   author: 'LocalFlix Engineering Team',
 };
@@ -41,7 +42,7 @@ export const APP_VERSION_INFO = {
 export const RELEASE_NOTES_HISTORY: ReleaseNoteItem[] = [
   {
     version: '1.2.0',
-    releaseDate: '2026-12-28',
+    releaseDate: '2026-12-30',
     title: 'Version 1.2.0 - Production Release Candidate',
     summary: 'Consolidates Smart TV Series grouping, automatic Study folder playlists, scan/thumbnail hotfixes, global collapsible sidebar, Quick Playlists panel, hardened security/CSP/ownership checks, React error boundary, and Windows desktop polish.',
     highlights: [
