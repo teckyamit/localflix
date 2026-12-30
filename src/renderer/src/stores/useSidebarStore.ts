@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 export const SIDEBAR_STORAGE_KEY = 'localflix_sidebar_collapsed_v1';
-export const SIDEBAR_EXPANDED_WIDTH = 260;
+export const SIDEBAR_EXPANDED_WIDTH = 220;
 export const SIDEBAR_COLLAPSED_WIDTH = 72;
 export const SIDEBAR_AUTO_COLLAPSE_BREAKPOINT = 960;
 
