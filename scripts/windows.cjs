@@ -51,6 +51,7 @@ function verifyPackage(out) {
   executable(path.join(out, app));
   const resources = path.join(out, 'win-unpacked/resources');
   const archive = path.join(resources, 'app.asar');
+  require('./portable-paths.cjs').checkPaths(fs.readFileSync(archive));
   const entries = asar.listPackage(archive).map((p) => p.slice(1).replaceAll('\\', '/'));
   const disk = fs.readdirSync(resources, { recursive: true }).map((p) => p.replaceAll('\\', '/'));
   // Match resources as well as the ASAR, including alternate SQLite extensions

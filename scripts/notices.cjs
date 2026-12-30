@@ -42,6 +42,8 @@ const target = 'build/generated-prisma';
 fs.mkdirSync(target, { recursive: true });
 for (const name of ['default.js', 'index.js', 'schema.prisma', 'package.json']) {
   const source = fs.readFileSync('node_modules/.prisma/client/' + name, 'utf8');
-  const root = JSON.stringify(process.cwd()).slice(1, -1);
-  fs.writeFileSync(target + '/' + name, source.replaceAll(root, '.'));
+  const {portableClient, checkPaths} = require('./portable-paths.cjs');
+  const sanitized = portableClient(source, [process.cwd(), path.dirname(fs.realpathSync.native('node_modules'))]);
+  checkPaths(sanitized);
+  fs.writeFileSync(path.join(target, name), sanitized);
 }

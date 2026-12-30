@@ -29,6 +29,7 @@ for (const file of [
   'build/icon.ico',
   'scripts/after-pack.cjs',
   'scripts/notices.cjs',
+  'scripts/portable-paths.cjs',
   'scripts/windows.cjs',
   'scripts/release-path.cjs',
 ]) {
