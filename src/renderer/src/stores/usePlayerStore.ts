@@ -208,13 +208,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     const queueIndex = finalQueue.findIndex((item) => item.id === video.id);
 
-    // If beginning mode is chosen, save target progress to 0 in database immediately
+    // Only explicit replay requests may clear progress. Serialize them with
+    // the same per-video queue used by pause, seek, close and episode changes.
     if (options?.mode === 'beginning') {
-      if (typeof window !== 'undefined' && window.api?.saveProgress) {
-        void window.api.saveProgress(video.id, 0, video.duration || 0)
-          .then(() => useMediaStore.getState().fetchLibrary())
-          .catch(error => console.warn('Could not reset playback progress', error));
-      }
+      void get().commitProgress(video.id, 0, video.duration || 0, {
+        allowZero: true, profileId: video.profileId,
+      });
     }
 
     set({

@@ -1615,7 +1615,7 @@ export default function Playlists() {
                     fetchPlaylists={fetchPlaylists}
                     isSelected={selectedRowId === video.id}
                     onClick={() => setSelectedRowId(video.id)}
-                    onDoubleClick={() => handleRowPlay(video, Boolean(video.watchHistory && video.watchHistory.lastPosition > 5 && !video.watchHistory.completed))}
+                    onDoubleClick={() => handleRowPlay(video, true)}
                     onContextMenu={(e) => handleVideoContextMenu(e, video)}
                     onWatchAgain={() => handleRowPlay(video, false)}
                   />

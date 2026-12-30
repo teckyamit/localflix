@@ -108,6 +108,27 @@ describe('Player Stabilization Regression Suite (Progress, Metadata, Titles & Qu
     expect(useMediaStore.getState().mediaItems[0].watchHistory?.lastPosition).toBe(0);
   });
 
+  it('restores a saved item by default and serializes an explicit replay after pending saves', async () => {
+    const saves: number[] = [];
+    vi.stubGlobal('window', { api: { saveProgress: async (_id: string, position: number) => {
+      saves.push(position);
+      return { success: true };
+    } } });
+    try {
+      const player = usePlayerStore.getState();
+      player.playVideo(e1);
+      const pending = player.commitProgress('e1', 1742, 2904);
+      player.playVideo(e1, [], { mode: 'resume' });
+      expect(useMediaStore.getState().mediaItems[0].watchHistory?.lastPosition).toBe(1742);
+      player.playVideo(e1, [], { mode: 'beginning' });
+      await pending;
+      await vi.waitFor(() => expect(saves.at(-1)).toBe(0));
+      expect(useMediaStore.getState().mediaItems[0].watchHistory?.lastPosition).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('TEST 6: rapid transitions across 3 episodes retain each episode independent progress', async () => {
     usePlayerStore.getState().playVideo(e1);
     usePlayerStore.getState().playNext({ position: 1742.4, duration: 2904 }); // E1 -> 60%

@@ -272,16 +272,21 @@ export default function Player() {
   const draggingSeekRef = useRef<boolean>(false);
 
   const currentId = currentVideo?.id;
+  // An optimistic progress update changes the queue item. Never reapply the
+  // initial seek when that happens, or when the measured duration is updated.
+  const initializedFor = useRef<string | null>(null);
   const isProgressLoaded = Boolean(currentId && progressLoadedForId === currentId);
   const isMetadataLoaded = Boolean(currentId && metadataLoadedForId === currentId);
   // Generate stream URL dynamically using Express Range-Streaming server (or FFmpeg compat stream)
   const streamUrl = useMemo(() => {
     if (!currentVideo) return '';
+    // Don't play or persist the first frames while the saved timestamp is pending.
+    if (!isProgressLoaded) return '';
     if (currentVideo.streamUrl) return currentVideo.streamUrl;
     if (currentVideo.src) return currentVideo.src;
     if (compatState.forId !== currentVideo.id || compatState.loading || compatState.error) return '';
     if (compatState.active) {
-      if (!isProgressLoaded || !compatState.seeded) return '';
+      if (!compatState.seeded) return '';
       return window.api?.streamUrl(currentVideo.id, {
         compat: true,
         start: compatState.offset,
@@ -742,6 +747,7 @@ export default function Player() {
 
     // Reset progress tracking variables
     lastSavedTimeRef.current = 0;
+    initializedFor.current = null;
     savedProgressRef.current = 0;
     isSeekingRef.current = false;
     setProgressLoadedForId('');
@@ -751,7 +757,7 @@ export default function Player() {
     if (window.api?.getProgress) {
       window.api.getProgress(currentId).then((savedProgress) => {
         if(disposed)return;
-        if (savedProgress && typeof savedProgress.lastPosition === 'number' && savedProgress.lastPosition > 0) {
+        if (savedProgress && !savedProgress.completed && typeof savedProgress.lastPosition === 'number' && savedProgress.lastPosition > 0) {
           savedProgressRef.current = savedProgress.lastPosition;
         }
         setProgressLoadedForId(currentId);
@@ -1034,7 +1040,7 @@ export default function Player() {
       duration ||
       currentVideo.duration ||
       0;
-    if (committed) {
+    if (committed && (draggingSeekRef.current || videoRef.current?.seeking || !elTime)) {
       return {
         position: committed.position,
         duration: dur,
@@ -1474,10 +1480,11 @@ export default function Player() {
       return;
     }
 
-    if (!isMetadataLoaded) return;
+    if (!isMetadataLoaded || initializedFor.current === currentId) return;
     const video = videoRef.current;
     if (!video) return;
 
+    initializedFor.current = currentId;
     const dur = video.duration || duration;
     const savedPos = savedProgressRef.current;
     let targetTime = 0;
@@ -1494,7 +1501,7 @@ export default function Player() {
       targetTime = 0;
     }
 
-    if (video.currentTime === targetTime) {
+    if ((targetTime === 0 && playbackMode !== 'beginning') || video.currentTime === targetTime) {
       setIsPlaying(true);
     } else {
       isSeekingRef.current = true;
@@ -1513,7 +1520,7 @@ export default function Player() {
     if (isSeekingRef.current) {
       isSeekingRef.current = false;
       setIsPlaying(true);
-    } else if (!draggingSeekRef.current && currentVideo && effectiveDur > 0 && Number.isFinite(settledPos)) {
+    } else if (!draggingSeekRef.current && currentVideo && effectiveDur > 0 && Number.isFinite(settledPos) && settledPos > 0) {
       committedSeekRef.current = { videoId: currentVideo.id, position: settledPos, duration: effectiveDur };
       lastSavedTimeRef.current = settledPos;
       void persistCurrentProgress(settledPos, effectiveDur, settledPos === 0);
