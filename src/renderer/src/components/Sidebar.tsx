@@ -15,6 +15,7 @@ import { useToastStore } from '../stores/useToastStore';
 import { usePlayerStore } from '../stores/usePlayerStore';
 import { useAppearanceStore } from '../stores/useAppearanceStore';
 import {
+  getSidebarWidthPx,
   SIDEBAR_AUTO_COLLAPSE_BREAKPOINT,
   resolveEffectiveCollapsed,
   useSidebarStore,
@@ -182,7 +183,44 @@ export default function Sidebar() {
     setPlaylistContextMenu(null);
   }, [location.pathname]);
 
+  const sidebarRef = useRef<HTMLElement>(null);
+  const previousLeft = useRef<number | null>(null);
+  const motion = useRef<Animation[]>([]);
+
+  // Commit the grid's final width once, then animate only the visual offset.
+  React.useLayoutEffect(() => {
+    const sidebar = sidebarRef.current;
+    const main = sidebar?.nextElementSibling;
+    if (!sidebar || !(main instanceof HTMLElement) || main.tagName !== 'MAIN') return;
+
+    motion.current.forEach(animation => animation.cancel());
+    motion.current = [];
+    const previous = previousLeft.current;
+    previousLeft.current = null;
+    if (previous === null || window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+        sidebar.closest('[data-animations="false"]')) return;
+
+    const delta = previous - main.getBoundingClientRect().left;
+    if (Math.abs(delta) < 1) return;
+    const timing = { duration: 155, easing: 'cubic-bezier(0.2, 0, 0.2, 1)' };
+    motion.current.push(main.animate([
+      { translate: `${delta}px 0` }, { translate: '0px 0' }
+    ], timing));
+    if (delta < 0) {
+      motion.current.push(sidebar.animate([
+        { clipPath: `inset(0 ${-delta}px 0 0)` }, { clipPath: 'inset(0 0 0 0)' }
+      ], timing));
+    }
+  }, [isCollapsed]);
+
+  React.useLayoutEffect(() => () => {
+    motion.current.forEach(animation => animation.cancel());
+  }, []);
+
   const handleToggleSidebar = () => {
+    if (!isNarrowWindow) {
+      previousLeft.current = sidebarRef.current?.nextElementSibling?.getBoundingClientRect().left ?? null;
+    }
     const nextCollapsed = !isCollapsed;
     setSidebarCollapsed(nextCollapsed);
     if (!nextCollapsed && sidebarMode === 'compact') {
@@ -446,9 +484,11 @@ export default function Sidebar() {
 
   return (
     <aside
+      ref={sidebarRef}
+      style={{ width: getSidebarWidthPx(isCollapsed) }}
       id="app-sidebar-nav"
       data-collapsed={isCollapsed ? 'true' : 'false'}
-      className={`${isCollapsed ? 'w-[72px]' : 'w-[260px]'} bg-app-surface border-r border-app-border flex flex-col h-full select-none relative shrink-0 overflow-x-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none`}
+      className="bg-app-surface border-r border-app-border flex flex-col h-full select-none relative shrink-0 overflow-x-hidden"
     >
       {/* Hidden cover upload input */}
       <input
@@ -462,7 +502,7 @@ export default function Sidebar() {
       {/* Header: Hamburger toggle + Branding (wordmark hidden cleanly when collapsed) */}
       <div
         className={`h-20 flex items-center border-b border-app-border shrink-0 ${
-          isCollapsed ? 'justify-center px-0' : 'px-3.5 gap-2'
+          isCollapsed ? 'justify-center px-0' : 'px-4 gap-2'
         }`}
       >
         <SidebarTooltip
@@ -515,7 +555,7 @@ export default function Sidebar() {
       {/* Navigation routes */}
       <div
         className={`flex-1 overflow-y-auto overflow-x-hidden py-4 scrollbar-thin scrollbar-thumb-zinc-850 ${
-          isCollapsed ? 'px-2 space-y-1.5' : 'px-4 space-y-4'
+          isCollapsed ? 'px-2 space-y-1.5' : 'px-2.5 space-y-4'
         }`}
       >
         {/* Primary App Navigation */}
@@ -562,7 +602,7 @@ export default function Sidebar() {
                             ? collapsedActiveClass
                             : 'text-zinc-400 hover:text-white hover:bg-zinc-900/60'
                         }`
-                      : `w-full flex items-center gap-4 px-4 py-2.5 rounded-xl transition-all duration-200 group relative ${
+                      : `w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-colors duration-150 group relative ${
                           isActive
                             ? 'bg-accent-subtle text-accent font-extrabold border-l-4 border-accent pl-3 rounded-l-none'
                             : 'text-zinc-400 hover:text-white hover:bg-zinc-900/45 pl-4'
@@ -692,7 +732,7 @@ export default function Sidebar() {
                           )}
 
                           <div className="flex-1 min-w-0 flex flex-col justify-center">
-                            <span className="text-xs font-bold truncate text-zinc-150 group-hover:text-white">{playlist.name}</span>
+                            <span title={playlist.name} className="text-xs font-bold truncate text-zinc-150 group-hover:text-white">{playlist.name}</span>
                             <span className="text-[10px] text-zinc-555 mt-0.5 font-semibold">
                               {formatPlaylistSubtitle(playlist.videos, isStudyProfile)}
                             </span>
