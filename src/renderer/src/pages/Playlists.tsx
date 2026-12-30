@@ -475,6 +475,36 @@ const PlaylistVideoRow = React.memo(function PlaylistVideoRow({
   );
 });
 
+// Only this timeline needs the player clock. Rebuilding every playlist
+// row on timeupdate can otherwise stall the sidebar during playback.
+function PlaylistClock() {
+  const currentTime = usePlayerStore(state => state.currentTime);
+  const playerDuration = usePlayerStore(state => state.duration);
+  const formatMiniProgressTime = (time: number) => {
+    if (isNaN(time)) return '00:00';
+    const hrs = Math.floor(time / 3600);
+    const mins = Math.floor((time % 3600) / 60);
+    const secs = Math.floor(time % 60);
+
+    const formattedMins = mins.toString().padStart(2, '0');
+    const formattedSecs = secs.toString().padStart(2, '0');
+
+    if (hrs > 0) {
+      return `${hrs}:${formattedMins}:${formattedSecs}`;
+    }
+    return `${mins}:${formattedSecs}`;
+  };
+  return (
+    <div className="w-full flex items-center gap-3">
+      <span className="text-[9px] font-mono text-zinc-550 w-10 text-right">{formatMiniProgressTime(currentTime)}</span>
+      <div className="flex-grow bg-zinc-800 rounded-full h-1 relative overflow-hidden">
+        <div className="h-full bg-red-600 rounded-full" style={{ width: `${playerDuration > 0 ? (currentTime / playerDuration) * 100 : 0}%` }} />
+      </div>
+      <span className="text-[9px] font-mono text-zinc-555 w-10 text-left">{formatMiniProgressTime(playerDuration)}</span>
+    </div>
+  );
+}
+
 export default function Playlists() {
   const activeProfile = useProfileStore((state) => state.activeProfile);
   const profileConfig = useProfileConfig(activeProfile);
@@ -500,19 +530,15 @@ export default function Playlists() {
     toggleFavorite
   } = useMediaStore();
 
-  const {
-    currentVideo,
-    isPlaying,
-    setIsPlaying,
-    currentTime,
-    duration: playerDuration,
-    playNext,
-    playPrevious,
-    volume,
-    setVolume,
-    muted,
-    setMuted
-  } = usePlayerStore();
+  const currentVideo = usePlayerStore(state => state.currentVideo);
+  const isPlaying = usePlayerStore(state => state.isPlaying);
+  const setIsPlaying = usePlayerStore(state => state.setIsPlaying);
+  const playNext = usePlayerStore(state => state.playNext);
+  const playPrevious = usePlayerStore(state => state.playPrevious);
+  const volume = usePlayerStore(state => state.volume);
+  const setVolume = usePlayerStore(state => state.setVolume);
+  const muted = usePlayerStore(state => state.muted);
+  const setMuted = usePlayerStore(state => state.setMuted);
 
   const playVideo = usePlayerStore((state) => state.playVideo);
   const addToast = useToastStore((state) => state.addToast);
@@ -1220,20 +1246,7 @@ export default function Playlists() {
     return `${mins}m`;
   };
 
-  const formatMiniProgressTime = (time: number) => {
-    if (isNaN(time)) return '00:00';
-    const hrs = Math.floor(time / 3600);
-    const mins = Math.floor((time % 3600) / 60);
-    const secs = Math.floor(time % 60);
 
-    const formattedMins = mins.toString().padStart(2, '0');
-    const formattedSecs = secs.toString().padStart(2, '0');
-
-    if (hrs > 0) {
-      return `${hrs}:${formattedMins}:${formattedSecs}`;
-    }
-    return `${mins}:${formattedSecs}`;
-  };
 
   const formatPlaylistDate = (dateStr?: string) => {
     if (!dateStr) return 'Unknown';
@@ -1696,13 +1709,7 @@ export default function Playlists() {
               </button>
             </div>
 
-            <div className="w-full flex items-center gap-3">
-              <span className="text-[9px] font-mono text-zinc-550 w-10 text-right">{formatMiniProgressTime(currentTime)}</span>
-              <div className="flex-grow bg-zinc-800 rounded-full h-1 relative overflow-hidden">
-                <div className="h-full bg-red-600 rounded-full" style={{ width: `${playerDuration > 0 ? (currentTime / playerDuration) * 100 : 0}%` }} />
-              </div>
-              <span className="text-[9px] font-mono text-zinc-555 w-10 text-left">{formatMiniProgressTime(playerDuration)}</span>
-            </div>
+            <PlaylistClock />
           </div>
 
           {/* Volume slider & layout controllers */}

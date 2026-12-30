@@ -57,7 +57,9 @@ function AppLayout({ children }: { children: React.ReactNode }) {
 export default function App() {
   const profileId = useProfileStore((state) => state.activeProfile?.id);
   const initOnboarding = useOnboardingStore((state) => state.initOnboarding);
-  const { removalProgressInfo, setRemovalProgressInfo, removeFolderSafely } = useMediaStore();
+  const removalProgressInfo = useMediaStore(state => state.removalProgressInfo);
+  const setRemovalProgressInfo = useMediaStore(state => state.setRemovalProgressInfo);
+  const removeFolderSafely = useMediaStore(state => state.removeFolderSafely);
   const mini=usePlayerStore(s=>!!s.currentVideo&&s.playerMode==='mini');
   const [floatingBottom,setFloatingBottom]=useState<number>();
   useEffect(()=>{
