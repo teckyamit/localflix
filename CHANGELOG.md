@@ -6,6 +6,14 @@ All notable changes to LocalFlix are documented in this file. The project follow
 
 Changes planned for future releases are tracked in [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## 1.2.0 · Windows candidate · 2026-12-30
+
+- Retained both profiles, compact sidebar, Quick Playlists, folder synchronization, learning order and course review.
+- Fixed repeated playback initialization and stale playlist replay decisions. Serialized explicit playback restarts.
+- Isolated development sessions from the installed library and narrowed playback subscriptions.
+- Updated Electron to 45.8.3. Added checks for private paths, native binary mismatches and accidental runtime files.
+- Distribution is on hold. See [release notes](RELEASE-NOTES.md) and the [production audit](docs/release/LOCALFLIX-PRODUCTION-AUDIT.md).
+
 ## [1.2.0-RC1] — 2026-12-28 (Release Candidate)
 
 Unsigned Windows x64 release candidate for isolated acceptance testing. No public GitHub Release or stable `v1.2.0` tag has been published yet.

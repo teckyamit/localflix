@@ -1,12 +1,10 @@
 # Security Policy
 
-## Supported Versions
+## Candidate policy
 
-| Version | Status |
-| --- | --- |
-| `1.2.0-RC1` | Active release candidate (source synchronized on GitHub) |
-| `1.1.x` | Superseded by `1.2.0-RC1` |
-| `< 1.1` | Unsupported |
+Version 1.2.0 is an unsigned Windows evaluation build. External distribution is on hold. Use files from trusted sources and disposable test profiles. Report sensitive findings privately using the repository security advisory channel where available. Never include credentials, real library paths, database files, media, watch history or screenshots containing personal information in public issues.
+
+The [release audit](docs/release/LOCALFLIX-PRODUCTION-AUDIT.md) lists open native media, dependency, licensing and verification work. A checksum can detect a changed artifact. It does not authenticate the publisher.
 
 ## Reporting a Vulnerability
 

@@ -9,17 +9,25 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.2.0--RC1-e50914" alt="Version 1.2.0-RC1" />
-  <img src="https://img.shields.io/badge/Electron-45.8.2-47848F" alt="Electron 45.8.2" />
+  <img src="https://img.shields.io/badge/version-1.2.0--candidate-e50914" alt="Version 1.2.0" />
+  <img src="https://img.shields.io/badge/Electron-45.8.3-47848F" alt="Electron 45.8.3" />
   <img src="https://img.shields.io/badge/React-18.3.1-61DAFB" alt="React 18.3.1" />
-  <img src="https://img.shields.io/badge/TypeScript-5.7.2-3178C6" alt="TypeScript 5.7.2" />
+  <img src="https://img.shields.io/badge/TypeScript-5.9.3-3178C6" alt="TypeScript 5.9.3" />
   <img src="https://img.shields.io/badge/SQLite-Prisma%206-2D3748" alt="SQLite Prisma 6" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0078D6" alt="Windows x64" />
-  <img src="https://img.shields.io/badge/tests-252%20passing-10B981" alt="252 passing tests" />
+  <img src="https://img.shields.io/badge/tests-378%20passing-10B981" alt="378 passing tests" />
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License" />
 </p>
 
-> **Status:** `1.2.0-RC1` is a **release candidate** for isolated personal acceptance testing on Windows x64. Installers are currently unsigned and no public GitHub Release has been published yet.
+> **Status:** `1.2.0` is a **release candidate** for isolated personal acceptance testing on Windows x64. Installers are currently unsigned and no public GitHub Release has been published yet.
+
+## Current Windows candidate
+
+LocalFlix 1.2.0 is an **unsigned release candidate for internal testing**. Distribution remains on hold. Read the [release notes](RELEASE-NOTES.md), [installation guide](INSTALLATION.md), [limitations](KNOWN-LIMITATIONS.md) and [production audit](docs/release/LOCALFLIX-PRODUCTION-AUDIT.md). Use the candidate guides for this build.
+
+The Windows x64 package uses Electron 45.8.3. Build with Node 22.14 or later and the locked npm dependencies. Run `npm test`, `npm run lint` and `npm run typecheck` before `npm run build:win`. Use an unused output directory via `LOCALFLIX_RELEASE_DIR`. Validate it with `npm run release:verify`. The desktop application does not require these development tools.
+
+The real-library launcher is for local development. Run `node scripts/build-real-library.cjs` first. Open `Preview-LocalFlix-Real-Library.bat` and press Enter to use a protected copy. Option 2 backs up and refreshes the copy when the preview is closed. Option 3 resumes it. Option 4 is a separate generated-media environment. Never commit local sessions or evidence.
 
 ## Overview
 
@@ -92,32 +100,32 @@ All screenshots below use synthetic demonstration fixtures captured in isolated 
 
 | Layer | Technology | Version | Purpose |
 | --- | --- | --- | --- |
-| Desktop Runtime | Electron | `45.8.2` | Windows desktop shell, tray, sandboxing, IPC |
-| UI Framework | React + TypeScript | `18.3.1` / `5.7.2` | Strictly typed modular renderer |
-| State | Zustand | `4.5.5` | Profile, media, player, sidebar, and UI stores |
-| Styling | Tailwind CSS | `3.4.16` | Token-based dark/light/OLED/midnight themes |
+| Desktop Runtime | Electron | `45.8.3` | Windows desktop shell, tray, sandboxing, IPC |
+| UI Framework | React + TypeScript | `18.3.1` / `5.9.3` | Strictly typed modular renderer |
+| State | Zustand | `4.5.7` | Profile, media, player, sidebar, and UI stores |
+| Styling | Tailwind CSS | `3.4.19` | Token-based dark/light/OLED/midnight themes |
 | Routing | React Router DOM | `7.18.8` | Hash-based desktop navigation |
-| Database | SQLite + Prisma ORM | `6.1.0` (client `6.19.3`) | Local relational catalog and schema migrations |
+| Database | SQLite + Prisma ORM | `6.19.3` | Local relational catalog and schema migrations |
 | Streaming Server | Express | `4.22.3` | Loopback HTTP `206` range & compat streaming |
 | Media Tools | `ffmpeg-static` / `ffprobe-static` | Bundled | Probing, thumbnails, and compat audio/remux |
 | Imaging | Sharp | `0.35.6` | Frame analysis and thumbnail encoding |
 | Watcher | Chokidar | `3.6.0` | Incremental local directory watching |
-| Build & Packaging | Vite + Electron Builder | `5.4.11` / `24.13.3` | Bundling, NSIS installer, portable EXE |
-| Testing | Vitest + Playwright Core | `2.1.8` / `1.55.1` | Unit, SQLite, and packaged Electron QA |
+| Build & Packaging | Vite + Electron Builder | `5.4.21` / `24.13.3` | Bundling, NSIS installer, portable EXE |
+| Testing | Vitest + Playwright Core | `2.1.9` / `1.55.1` | Unit, SQLite, and packaged Electron QA |
 
 ## System Requirements
 
 - **Operating System (tested):** Windows 10 or Windows 11 (64-bit x64). macOS and Linux targets are not currently validated.
-- **Runtime prerequisites for end users:** None — Electron, FFmpeg, FFprobe, Sharp, Prisma query engine, and fonts are bundled inside the Windows package.
+- The Windows package includes the runtime and media tools. Test clean-machine operation before distribution.
 - **Development hardware verified:** Intel Core i3-10110U (`2C/4T`) with `8 GB` RAM (`~452 MB` steady 4-process idle working set).
 - **Development tooling:** Node.js `>= 22.14.0`, npm, and Git.
 
 ## Installation & Building
 
-No public GitHub Release binaries are currently published for `1.2.0-RC1`. Build from source on Windows x64:
+No public GitHub Release binaries are currently published for `1.2.0`. Build from source on Windows x64:
 
 ```powershell
-git clone https://github.com/teckyamit/LocalFlix.git
+git clone --branch fix/compact-sidebar-motion https://github.com/teckyamit/LocalFlix.git
 cd LocalFlix
 npm ci
 npm run prisma:generate
@@ -130,7 +138,7 @@ The build writes:
 - `release/LocalFlix-Portable-1.2.0-x64.exe` (self-extracting portable executable)
 - `release/win-unpacked/LocalFlix.exe` (unpacked desktop application)
 
-> **Code Signing:** Packaged Windows binaries are currently **unsigned** (`NotSigned`). Windows Defender SmartScreen may display an "Unknown publisher" prompt. See [docs/INSTALLATION.md](docs/INSTALLATION.md) for safe installation and portable data-storage details.
+> **Code Signing:** Packaged Windows binaries are currently **unsigned** (`NotSigned`). Windows Defender SmartScreen may display an "Unknown publisher" prompt. See the [candidate installation guide](INSTALLATION.md) and keep Windows protections enabled.
 
 ## Development Setup
 
@@ -196,7 +204,7 @@ Restore instructions and schema migration protections are documented in [docs/BA
 - Windows installers and portable executables are **unsigned** (`NotSigned`).
 - Native NSIS install/upgrade/uninstall lifecycle testing on a clean VM/Sandbox is pending.
 - Physical Windows monitor scaling (`125%`–`200%`) and multi-monitor moves have not been tested (Chromium-emulated scales passed).
-- A continuous 30–60 minute endurance playback soak has not yet been executed.
+- A 60-minute low-rate playback run passed. An earlier run ended unexpectedly. High-resolution endurance testing remains open.
 - `npm audit` reports dev/build-time advisories (including `prisma` CLI, excluded from packaged `app.asar`).
 - Portable mode shares `%APPDATA%\LocalFlix` unless launched with `--user-data-dir=<path>`.
 - Automatic remote update checking is not implemented (offline placeholder toggle exists in Settings).
@@ -231,4 +239,4 @@ Full documentation index: [docs/README.md](docs/README.md)
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+The project license is [MIT](LICENSE). Third-party media tools and libraries have separate terms. Distribution remains on hold pending review.
