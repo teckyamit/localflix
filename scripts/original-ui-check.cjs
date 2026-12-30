@@ -5,11 +5,18 @@ const assert = require('node:assert/strict');
 const s = require('./qa-session.cjs');
 const fixtures = require('./visual-fixtures.cjs');
 
-const outDir = path.resolve('docs/original-ui-validation');
+const outDir = path.join(s.root, 'original-ui-validation');
 fs.mkdirSync(outDir, { recursive: true });
 
 s.run(async () => {
   await s.launch();
+  const external = [];
+  await s.page.route(/^https?:\/\//, (route) => {
+    const url = new URL(route.request().url());
+    if (['127.0.0.1', 'localhost'].includes(url.hostname)) return route.continue();
+    external.push(url.hostname);
+    return route.abort();
+  });
   const profiles = await s.api('getProfiles');
   assert.equal(profiles.length, 2, 'Must preserve exactly 2 profiles');
   const study = profiles.find((p) => p.kind === 'study');
@@ -87,10 +94,30 @@ s.run(async () => {
   await shot('01-Profile-Selection');
 
   // Study Profile original UI
-  await s.page.getByText('Study', { exact: true }).first().evaluate((el) => el.click());
+  await s.page
+    .getByText('Study', { exact: true })
+    .first()
+    .evaluate((el) => el.click());
   await s.page.locator('aside').waitFor({ timeout: 10000 });
-  assert((await s.page.locator('aside').innerText()).includes('LOCALSTUDY'), 'Original Study sidebar missing');
+  assert(
+    (await s.page.locator('aside').innerText()).includes('LOCALSTUDY'),
+    'Original Study sidebar missing'
+  );
   await shot('02-Study-Home');
+  const change = async (name, target, count) => {
+    await s.page.getByTestId('sidebar-profile-trigger').click();
+    await s.page.getByRole('menuitem', { name }).click();
+    await s.page.waitForFunction(
+      async (id) => (await window.api.getActiveProfile())?.id === id,
+      target.id
+    );
+    const items = await s.api('getLibrary');
+    assert.equal(items.length, count);
+    assert(items.every((v) => v.profileId === target.id));
+  };
+  await change(/Entertainment/, ent, 3);
+  await change(/Study/, study, 2);
+  console.log('Profile round trip with external requests blocked passed');
 
   for (const [route, file] of [
     ['/learning-hub', '03-Learning-Hub'],
@@ -110,9 +137,15 @@ s.run(async () => {
   await s.page.evaluate(() => {
     location.hash = '/';
   });
-  await s.page.getByText('Entertainment', { exact: true }).first().evaluate((el) => el.click());
+  await s.page
+    .getByText('Entertainment', { exact: true })
+    .first()
+    .evaluate((el) => el.click());
   await s.page.locator('aside').waitFor({ timeout: 10000 });
-  assert((await s.page.locator('aside').innerText()).includes('LOCALFLIX'), 'Original Entertainment sidebar missing');
+  assert(
+    (await s.page.locator('aside').innerText()).includes('LOCALFLIX'),
+    'Original Entertainment sidebar missing'
+  );
   await shot('09-Entertainment-Home');
 
   for (const [route, file] of [
@@ -127,6 +160,21 @@ s.run(async () => {
       location.hash = r;
     }, route);
     await shot(file);
+    if (route === '/tv' || route === '/music') {
+      const main = s.page.locator('main');
+      const input = main.locator('input[type="text"],input[type="search"]').first();
+      const title = route === '/tv' ? 'Cascade' : 'Acoustic';
+      const other = route === '/tv' ? 'Acoustic' : 'Cascade';
+      const visible = main.getByText(new RegExp(title, 'i')).first();
+      await visible.waitFor();
+      assert.doesNotMatch(await main.innerText(), new RegExp(other + '|Sample Movie', 'i'));
+      await input.fill('unmatched-title-001');
+      await visible.waitFor({ state: 'hidden' });
+      await input.fill(title.toLowerCase());
+      await visible.waitFor();
+      await input.fill('');
+      console.log('Correct grouping and filtering', route);
+    }
   }
 
   // Verify no redesign selectors are rendered anywhere
@@ -141,7 +189,10 @@ s.run(async () => {
   });
   await s.delay(600);
   const moviesText = await s.page.locator('main').innerText();
-  assert(moviesText.includes('Sample Movie (2024)'), 'Display title cleaning missing in Movies: ' + moviesText);
+  assert(
+    moviesText.includes('Sample Movie (2024)'),
+    'Display title cleaning missing in Movies: ' + moviesText
+  );
   assert(!moviesText.includes('Acoustic'), 'Music item leaked into Movies!');
 
   // Open original video player and verify playback + controls + keyboard shortcut
@@ -191,6 +242,7 @@ s.run(async () => {
     if (hasOverflow) overflows.push(`${w}x${h}`);
   }
   assert.deepEqual(overflows, [], 'Horizontal overflow at: ' + overflows.join(', '));
+  assert.deepEqual(external, [], 'Unexpected renderer web requests');
   assert.deepEqual(s.errors, [], 'Page errors: ' + s.errors.join('; '));
 
   // Verify Settings displays the current package.json version dynamically
@@ -201,7 +253,10 @@ s.run(async () => {
   });
   await s.delay(500);
   const settingsText = await s.page.locator('main').innerText();
-  assert(settingsText.includes(expectedVersion), `Settings telemetry did not display ${expectedVersion}`);
+  assert(
+    settingsText.includes(expectedVersion),
+    `Settings telemetry did not display ${expectedVersion}`
+  );
 
   console.log(
     JSON.stringify(

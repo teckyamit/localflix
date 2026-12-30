@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import type { DatabaseSync as SQLiteConnection } from 'node:sqlite';
 const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite');
-import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { initializeStorage, restoreStorage, snapshot } from '../src/main/storage';
@@ -153,4 +154,64 @@ describe('SQLite release upgrades', () => {
     expect(() => restoreStorage(f, other, schema)).toThrow();
     check(f);
   });
+});
+
+describe('disposable storage fault recovery', () => {
+  it('leaves corrupt input intact and reports an inaccessible directory', () => {
+    const f = file();
+    const damaged = Buffer.from('corrupt SQLite test payload'.repeat(128));
+    writeFileSync(f, damaged);
+    expect(() => initializeStorage(f, schema)).toThrow();
+    expect(readFileSync(f)).toEqual(damaged);
+    expect(() => initializeStorage(path.join(f, 'invalid.db'), schema)).toThrow();
+    expect(readFileSync(f)).toEqual(damaged);
+  });
+
+  it('does not replace a locked database and reopens after the lock clears', () => {
+    const f = file();
+    initializeStorage(f, schema);
+    const db = new DatabaseSync(f);
+    try {
+      seed(db);
+      db.exec('PRAGMA journal_mode=DELETE; BEGIN EXCLUSIVE');
+      expect(() => initializeStorage(f, schema)).toThrow(/locked|busy/i);
+    } finally {
+      db.exec('ROLLBACK');
+      db.close();
+    }
+    initializeStorage(f, schema);
+    check(f);
+  }, 20000);
+
+  it('keeps committed progress on simulated SQLite page exhaustion', () => {
+    const f = file();
+    initializeStorage(f, schema);
+    const db = new DatabaseSync(f);
+    try {
+      seed(db);
+      const pages = db.prepare('PRAGMA page_count').get()?.page_count;
+      db.exec('PRAGMA max_page_count=' + pages);
+      expect(() => db.exec("UPDATE Video SET title = zeroblob(4194304) WHERE id='v'")).toThrow(/full/i);
+    } finally {
+      db.close();
+    }
+    check(f);
+  });
+
+  it('recovers a transaction after a disposable writer exits before commit', () => {
+    const f = file();
+    initializeStorage(f,schema);
+    const db = new DatabaseSync(f);
+    seed(db);
+    db.close();
+    const child = spawnSync(process.execPath, ['-e', `
+      const {DatabaseSync} = require('node:sqlite');
+      const db = new DatabaseSync(process.argv[1]);
+      db.exec("PRAGMA journal_mode=DELETE; PRAGMA cache_size=1; BEGIN IMMEDIATE; UPDATE WatchHistory SET lastPosition=555; UPDATE Video SET title=zeroblob(1000000)");
+      process.exit(72);
+    `, f],{windowsHide:true,timeout:15000});
+    expect(child.status).toBe(72);
+    initializeStorage(f,schema);
+    check(f);
+  }, 25000);
 });

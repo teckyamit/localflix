@@ -130,7 +130,7 @@ s.run(async () => {
   )
     await p.getByText('Study', { exact: true }).first().click();
   await p.evaluate(() => (location.hash = '/library'));
-  await p.getByTitle('DBMS', { exact: true }).first().waitFor();
+  await p.locator('main').getByTitle('DBMS', { exact: true }).first().waitFor();
   await p.setViewportSize({ width: 1366, height: 768 });
   const original = await images(),
     lists = await sources();
@@ -148,7 +148,7 @@ s.run(async () => {
   );
   await delay(400);
   const card = async (name) =>
-    p.getByTitle(name, { exact: true }).first().locator('../../../..').innerText();
+    p.locator('main').getByTitle(name, { exact: true }).first().locator('../../../..').innerText();
   const body = await card('DBMS');
   console.log('DBMS during', body.replaceAll('\n', ' ').slice(-134));
   console.log('Help rect', await p.locator('[data-tour="shortcuts-trigger"]').boundingBox());
