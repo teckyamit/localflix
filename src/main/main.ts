@@ -35,7 +35,9 @@ const watcherService = new WatcherService();
 
 const settings=new SettingsController();
 let streamBase='';
-const devUrl=app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL;
+const devUrl = app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL;
+if (devUrl && !['http://localhost:5175', 'http://127.0.0.1:5175'].includes(devUrl.endsWith('/') ? devUrl.slice(0, -1) : devUrl))
+  throw new Error('LocalFlix development requires its loopback server on port 5175.');
 const controller=new VideoController(watcherService);
 
 // Splash HTML self-contained template

@@ -6,7 +6,7 @@ const eslintConfigPrettier = require('eslint-config-prettier');
 
 module.exports = [
   {
-    ignores: ['dist', 'dist-electron', 'release', 'node_modules'],
+    ignores: ['dist', 'dist-electron', 'release', 'node_modules', 'out', '.vite'],
   },
   {
     files: ['**/*.ts', '**/*.tsx'],

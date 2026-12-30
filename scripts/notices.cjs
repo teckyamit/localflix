@@ -2,7 +2,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const notices = [
   'LocalFlix | Third-party notices',
-  'FFmpeg 6.1.1 essentials (Gyan) and FFprobe 4.0.2 are GPL v3 enabled builds.\nhttps://ffmpeg.org/ and https://ffmpeg.org/legal.html\nSee also LICENSE.electron.txt and LICENSES.chromium.html.',
+  'FFmpeg 6.1.1 essentials (Gyan) and FFprobe 4.0.2 are GPL version 3 enabled builds.',
+  'https://ffmpeg.org/ and https://ffmpeg.org/legal.html',
+  'Redistribution hold. Verify matching corresponding source and build scripts before external distribution.',
+  'The installer also includes the Electron and Chromium license files in the application directory.',
+  'Electron ' + require('electron/package.json').version,
+  fs.readFileSync('node_modules/electron/dist/LICENSE', 'utf8'),
 ];
 for (const file of [
   'LICENSE',

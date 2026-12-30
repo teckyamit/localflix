@@ -90,6 +90,7 @@ export default defineConfig({
   },
   esbuild:{pure:['console.log','console.info']},
   server: {
+    host: '127.0.0.1',
     port: 5175,
     strictPort: true
   }

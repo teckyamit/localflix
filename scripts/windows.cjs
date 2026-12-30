@@ -53,6 +53,18 @@ function verifyPackage(out) {
   const archive = path.join(resources, 'app.asar');
   const entries = asar.listPackage(archive).map((p) => p.slice(1).replaceAll('\\', '/'));
   const disk = fs.readdirSync(resources, { recursive: true }).map((p) => p.replaceAll('\\', '/'));
+  // Match resources as well as the ASAR, including alternate SQLite extensions
+  // and development-only launchers, configs and cache records.
+  const privateFiles = /(^|\/)(?:\.env(?:\.|$)|(?:cache|player_data|userData|playwright-report)\/|Preview-LocalFlix-|(?:window-state|compat-probe-cache|search-history)\.json$)|\.(?:db3|sqlite3?)(?:-\w+)?$|\.(?:bat|mp3|wav|webm|m4v|mov|wmv|p12|key)$/i;
+  assert.deepEqual([...entries, ...disk].filter(p => privateFiles.test(p)), []);
+  for (const [original, bundled] of [
+    ['ffmpeg-static/ffmpeg.exe', 'ffmpeg-static/ffmpeg.exe'],
+    ['ffprobe-static/bin/win32/x64/ffprobe.exe', 'ffprobe-static/bin/win32/x64/ffprobe.exe'],
+    ['.prisma/client/query_engine-windows.dll.node', '.prisma/client/query_engine-windows.dll.node'],
+  ]) {
+    assert.equal(hash(path.join('node_modules', original)),
+      hash(path.join(resources, 'app.asar.unpacked/node_modules', bundled)), 'Mismatched native runtime');
+  }
   const forbidden =
     /(^|\/)(\.env(?:\.|$)|\.git\/|screenshots\/|thumbnails\/|release\/|tests\/)|\.(db(?:-\w+)?|sqlite3?|log|map|tmp\d*|mp4|mkv|avi|webm|pem|pfx)$/i;
   assert.deepEqual(

@@ -18,14 +18,14 @@ export function resolveToolBinary(tool: 'ffprobe' | 'ffmpeg'): string {
   );
 }
 
-export function runTool(tool: 'ffprobe' | 'ffmpeg', args: string[]): Promise<Buffer> {
+export function runTool(tool: 'ffprobe' | 'ffmpeg', args: string[], signal?: AbortSignal): Promise<Buffer> {
   if (closed) return Promise.reject(new Error('Shutting down'));
   const binary = resolveToolBinary(tool);
   return new Promise((resolve, reject) => {
     const child = execFile(
       binary,
       ['-v', 'error', '-protocol_whitelist', 'file,pipe', ...args],
-      { encoding: 'buffer', windowsHide: true, timeout: 30000, maxBuffer: 8 * 1024 * 1024 },
+      { encoding: 'buffer', windowsHide: true, signal, timeout: signal ? 60000 : 30000, maxBuffer: 8 * 1024 * 1024 },
       (err, data) => {
         children.delete(child);
         if (err) reject(new Error(`${tool} failed (${err.code})`));

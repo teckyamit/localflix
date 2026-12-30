@@ -77,7 +77,10 @@ export function startExpressServer(port = 0, origin = 'null'): Promise<string> {
   });
   // Compatibility streaming omits subtitles. Read the original text track on
   // demand using the same active-profile ownership check as media streaming.
+  let pendingCaptions: AbortController | undefined;
   if (realPreview) api.get(prefix + '/subtitles/:id', async (req, res) => {
+    const controller = new AbortController();
+    res.once('close', () => controller.abort());
     try {
       const settings = await prisma.settings.findUnique({ where: { id: 'global_settings' } });
       if (!settings?.activeProfileId) return void res.sendStatus(404);
@@ -92,12 +95,19 @@ export function startExpressServer(port = 0, origin = 'null'): Promise<string> {
       const stem = video.filePath.slice(0, -path.extname(video.filePath).length);
       const sidecars = ['.vtt', '.srt', '.ass', '.ssa'].map(ext => stem + ext);
       const external = sidecars.find(f => fs.existsSync(f) && fs.lstatSync(f).isFile());
+      if (controller.signal.aborted) return;
+      pendingCaptions?.abort();
+      pendingCaptions = controller;
       const text = await runTool('ffmpeg', [
         '-nostdin', ...(offset ? ['-ss', offset.toFixed(3)] : []),
         '-i', external ?? video.filePath, '-map', '0:s:0', '-c:s', 'webvtt', '-f', 'webvtt', 'pipe:1',
-      ]);
-      res.type('text/vtt').send(text);
-    } catch { res.sendStatus(404); }
+      ], controller.signal);
+      if (!controller.signal.aborted) res.type('text/vtt').send(text);
+    } catch {
+      if (!res.destroyed) res.sendStatus(404);
+    } finally {
+      if (pendingCaptions === controller) pendingCaptions = undefined;
+    }
   });
   api.get(prefix + '/probe/:id', async (req, res) => {
     try {
